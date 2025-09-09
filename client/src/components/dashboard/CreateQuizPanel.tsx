@@ -107,14 +107,29 @@ export function CreateQuizPanel({ onQuizGenerated }: CreateQuizPanelProps) {
 
     setIsProcessing(true);
     try {
-      const processed = await aiService.processFile(file);
+      // First, process the file locally to extract text
+      const { DocumentProcessor } = await import('@/utils/documentProcessor');
+      const extractedText = await DocumentProcessor.processFile(file);
+      
+      if (!extractedText.trim()) {
+        throw new Error('No text could be extracted from the file');
+      }
+
+      // Then, use AI to analyze the extracted text
+      const processed = await aiService.processNotes({
+        content: extractedText,
+        fileName: file.name
+      });
+
       setProcessedContent(processed);
-      setNotes(processed.text);
-      setTitle(processed.title);
+      setNotes(extractedText);
+      setTitle(processed.title || file.name.replace(/\.[^/.]+$/, ""));
       setSelectedTopics(processed.topics.slice(0, 5));
       
       // Generate sample questions
-      await generateSampleQuestions(processed.text, processed.topics);
+      if (extractedText.length >= 50) {
+        await generateSampleQuestions(extractedText, processed.topics);
+      }
       
       toast({
         title: "File processed successfully!",
@@ -124,7 +139,7 @@ export function CreateQuizPanel({ onQuizGenerated }: CreateQuizPanelProps) {
       console.error('Failed to process file:', error);
       toast({
         title: "File processing failed",
-        description: "Please try again or paste text directly.",
+        description: error instanceof Error ? error.message : "Please try again or paste text directly.",
         variant: "destructive"
       });
     } finally {

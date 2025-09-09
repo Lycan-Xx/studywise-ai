@@ -1,8 +1,12 @@
 // @/utils/documentProcessor.ts
-import * as pdfjsLib from "pdfjs-dist";
+import * as pdfjsLib from 'pdfjs-dist';
+import * as mammoth from 'mammoth';
 
-// Configure PDF.js worker with optimized hybrid approach
-const LOCAL_URL = '/pdf.worker.min.mjs';
+// Configure PDF.js worker
+const PDFJS_WORKER_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+// Initialize PDF.js worker
+pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
 
 // Use a reliable CDN version that's widely available
 // Version 3.11.174 is well-supported and stable
