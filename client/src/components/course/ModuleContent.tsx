@@ -1,9 +1,22 @@
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { Button } from '../ui/button';
-import { ChevronLeft, ChevronRight, GraduationCap, PlayCircle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, GraduationCap, Lightbulb, Loader2, PlayCircle } from 'lucide-react';
 import type { Module } from '../../stores/useCourseStore';
 import type { ModuleScore } from './ModuleSidebar';
 import { scoreTone } from '@/lib/format';
+
+const normaliseTitle = (s: string) => s.replace(/^#+\s*/, '').replace(/[*_:]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Modules usually start with their own heading, which is already shown as the page title */
+function withoutLeadingTitle(text: string, title: string): string {
+  const trimmed = text.replace(/^\s+/, '');
+  const firstBreak = trimmed.indexOf('\n');
+  const firstLine = firstBreak === -1 ? trimmed : trimmed.slice(0, firstBreak);
+  return normaliseTitle(firstLine) === normaliseTitle(title) && firstLine.length < 160
+    ? trimmed.slice(firstLine.length).replace(/^\s+/, '')
+    : text;
+}
 
 interface ModuleContentProps {
   module: Module;
@@ -29,6 +42,9 @@ export function ModuleContent({
   const isFirst = moduleIndex === 0;
   const isLast = moduleIndex === totalModules - 1;
   const tested = !!score && score.attempts > 0;
+  // Formatted Markdown when ready; a tidied version of the raw text until then
+  const text = withoutLeadingTitle(module.formatted_content || module.display_content || module.content || '', module.title);
+  const keyPoints = Array.isArray(module.key_points) ? module.key_points : [];
 
   return (
     <article className="mx-auto max-w-3xl px-5 py-8 sm:px-8 sm:py-10">
@@ -41,8 +57,33 @@ export function ModuleContent({
         {module.title}
       </h1>
 
+      {module.format_status === 'pending' && (
+        <p className="-mt-5 mb-6 flex items-center gap-2 text-sm text-studywise-gray-500" aria-live="polite">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          Tidying up this module for easier reading…
+        </p>
+      )}
+
+      {keyPoints.length > 0 && (
+        <aside className="mb-8 rounded-xl border border-primary/20 bg-primary/5 p-5" aria-label="Key points">
+          <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-primary">
+            <Lightbulb className="h-4 w-4" aria-hidden="true" />
+            Key points
+          </h2>
+          <ul className="space-y-2 text-studywise-gray-800">
+            {keyPoints.map((point, i) => (
+              <li key={i} className="flex gap-2.5 leading-relaxed">
+                <span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                <span>{point}</span>
+              </li>
+            ))}
+          </ul>
+        </aside>
+      )}
+
       <div className="mb-12">
         <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
           components={{
             h1: ({ children }) => (
               <h2 className="text-2xl font-bold text-studywise-gray-900 mt-8 mb-3 leading-tight">{children}</h2>
@@ -66,7 +107,7 @@ export function ModuleContent({
               <ol className="list-decimal list-outside ml-5 mb-4 space-y-1.5 text-studywise-gray-700">{children}</ol>
             ),
             li: ({ children }) => (
-              <li className="leading-relaxed">{children}</li>
+              <li className="leading-relaxed [&>p]:mb-1">{children}</li>
             ),
             strong: ({ children }) => (
               <strong className="font-semibold text-studywise-gray-900">{children}</strong>
@@ -118,7 +159,7 @@ export function ModuleContent({
             ),
           }}
         >
-          {module.content || ''}
+          {text}
         </ReactMarkdown>
       </div>
 

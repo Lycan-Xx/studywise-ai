@@ -11,6 +11,8 @@ import { ocrModelChain } from '../services/ocr/OcrService.js';
 import { c, print, getLogLevel, setLogLevel, logCounts, recentProblems, createLogger } from './logger.js';
 import { requestStats, formatDuration } from './requestLog.js';
 import { runStartupChecks, type CheckResult } from './startupChecks.js';
+import { supabase } from './supabase.js';
+import { sessionUsage, flushUsage } from './usage.js';
 
 const log = createLogger('server');
 
@@ -114,6 +116,7 @@ export async function runAndPrintChecks() {
 const SHORTCUTS: Array<[string, string]> = [
   ['s', 'status: uptime, requests, memory'],
   ['a', 'AI providers: ready, cooling down, usage'],
+  ['u', 'AI usage and cost: today, 30 days, by feature, top users'],
   ['k', 'check database, migrations and API keys again'],
   ['e', 'recent warnings and errors'],
   ['d', 'debug logs on/off'],
@@ -167,6 +170,62 @@ function printProviders() {
   print();
 }
 
+const usd = (v: unknown) => {
+  const n = Number(v ?? 0);
+  return n === 0 ? '$0' : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+};
+
+async function printUsage() {
+  await flushUsage(); // include this session's latest calls
+  rule('AI usage');
+  print(c.gray('  Paid = what was charged · List = the same calls at paid prices (free tiers included)'));
+  row(
+    'This session',
+    `${sessionUsage.calls} calls${sessionUsage.failed ? ` (${sessionUsage.failed} failed)` : ''} · paid ${usd(sessionUsage.costUsd)} · list ${usd(sessionUsage.listCostUsd)}`
+  );
+
+  const since = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  const [daily, features, users] = await Promise.all([
+    supabase.from('usage_daily').select('day, calls, cost_usd, list_cost_usd, users').gte('day', since(30)),
+    supabase.from('usage_by_feature').select('*').order('list_cost_usd', { ascending: false }),
+    supabase
+      .from('usage_by_user')
+      .select('email, actions, cost_usd_30d, list_cost_usd_30d')
+      .order('list_cost_usd_30d', { ascending: false, nullsFirst: false })
+      .limit(5),
+  ]);
+  if (daily.error) {
+    print(c.yellow(`  Usage log not available: ${daily.error.message}`));
+    print(c.gray('  → Apply supabase/migrations/20261208090000_ai_usage_log.sql'));
+    print();
+    return;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const sum = (rows: any[], k: string) => rows.reduce((t, r) => t + Number(r[k] ?? 0), 0);
+  const all = daily.data ?? [];
+  const todays = all.filter((r: any) => String(r.day) === today);
+  row('Today', `${sum(todays, 'calls')} calls · paid ${usd(sum(todays, 'cost_usd'))} · list ${usd(sum(todays, 'list_cost_usd'))}`);
+  row('Last 30 days', `${sum(all, 'calls')} calls · paid ${usd(sum(all, 'cost_usd'))} · list ${usd(sum(all, 'list_cost_usd'))}`);
+
+  if (features.data?.length) {
+    print();
+    print(c.gray(`  ${'Feature'.padEnd(18)}${'Actions'.padEnd(9)}${'Paid'.padEnd(10)}${'List'.padEnd(10)}List per action`));
+    for (const f of features.data as any[]) {
+      print(`  ${String(f.feature).padEnd(18)}${String(f.actions).padEnd(9)}${usd(f.cost_usd).padEnd(10)}${usd(f.list_cost_usd).padEnd(10)}${usd(f.list_cost_per_action)}`);
+    }
+  }
+  if (users.data?.length) {
+    print();
+    print(c.gray(`  ${'Top users, 30 days'.padEnd(36)}${'Actions'.padEnd(9)}${'Paid'.padEnd(10)}List`));
+    for (const u of users.data as any[]) {
+      const who = String(u.email ?? '(deleted user)');
+      const name = who.length > 34 ? who.slice(0, 33) + '…' : who;
+      print(`  ${name.padEnd(36)}${String(u.actions).padEnd(9)}${usd(u.cost_usd_30d).padEnd(10)}${usd(u.list_cost_usd_30d)}`);
+    }
+  }
+  print();
+}
+
 function printRecentProblems() {
   rule(`Recent warnings and errors (${recentProblems.length})`);
   if (!recentProblems.length) print(c.gray('  None so far.'));
@@ -185,7 +244,8 @@ export function shutdown(server: Server, reason: string) {
   shuttingDown = true;
   if (process.stdin.isTTY && process.stdin.isRaw) process.stdin.setRawMode(false);
   log.info(`Shutting down (${reason})…`);
-  server.close(() => process.exit(0));
+  // Save buffered usage rows before exiting
+  void flushUsage().finally(() => server.close(() => process.exit(0)));
   setTimeout(() => process.exit(0), 3000).unref(); // don't wait forever for open connections
 }
 
@@ -201,6 +261,9 @@ export function handleKey(name: string, server: Server): boolean {
       return true;
     case 'a':
       printProviders();
+      return true;
+    case 'u':
+      void printUsage().catch((err) => log.error('Usage report failed:', err));
       return true;
     case 'k':
       void runAndPrintChecks().then(() => print());

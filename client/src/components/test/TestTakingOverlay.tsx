@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -23,18 +23,32 @@ import {
   X,
   Menu,
   FileText,
-  ArrowLeft
+  ArrowLeft,
+  Loader2
 } from "lucide-react";
 import { Question } from "@/types";
 import { useTestSessionStore } from "@/stores";
 import { LoadingModal } from "./LoadingModal";
 import { ApiService } from "@/services/apiService";
 
+/** Extra signals for the personalised analysis */
+export interface SubmitDetails {
+  /** Seconds spent on each question, by question id */
+  questionTimes: Record<string, number>;
+  /** Questions the student flagged as unsure */
+  flagged: string[];
+}
+
+/** Render's free plan sleeps after 15 idle minutes; a test makes no requests while you think */
+const KEEP_AWAKE_MS = 4 * 60 * 1000;
+/** Time on one question beyond this is counted as a break, not thinking */
+const MAX_SECONDS_PER_QUESTION = 15 * 60;
+
 interface TestTakingOverlayProps {
   testTitle: string;
   questions: Question[];
   timeLimit: number | null; // in minutes
-  onSubmit: (answers: Record<string, string>, timeSpent: number) => void;
+  onSubmit: (answers: Record<string, string>, timeSpent: number, details?: SubmitDetails) => void | Promise<void>;
   onBack: () => void;
   onInsightsReady?: (insights: any) => void; // Callback when insights are generated
 }
@@ -75,9 +89,8 @@ export function TestTakingOverlay({
       setTimeRemaining(prev => {
         const newTime = prev ? prev - 1 : null;
         if (prev && prev <= 1) {
-          // Auto-submit when time runs out
-          const timeSpent = Math.floor((Date.now() - startTime) / 1000);
-          onSubmit(userAnswers, timeSpent);
+          // Auto-submit when time runs out (outside the state update)
+          setTimeout(() => submitRef.current(), 0);
           return 0;
         }
         // Sync with session store
@@ -89,7 +102,55 @@ export function TestTakingOverlay({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [timeRemaining, onSubmit, userAnswers, updateTimer]);
+  }, [timeRemaining, updateTimer]);
+
+  // Time per question: when the visible question changes, credit the time to the previous one
+  const questionTimesRef = useRef<Record<string, number>>({});
+  const activeQuestionRef = useRef<{ id: string; since: number } | null>(null);
+  const creditActiveQuestion = () => {
+    const active = activeQuestionRef.current;
+    if (!active) return;
+    const seconds = Math.min((Date.now() - active.since) / 1000, MAX_SECONDS_PER_QUESTION);
+    questionTimesRef.current[active.id] = (questionTimesRef.current[active.id] ?? 0) + seconds;
+    active.since = Date.now();
+  };
+  const visibleQuestionId =
+    questions && questions.length > 0
+      ? questions[Math.min(Math.max(currentQuestionIndex, 0), questions.length - 1)]?.id
+      : undefined;
+  useEffect(() => {
+    if (!visibleQuestionId) return;
+    creditActiveQuestion();
+    activeQuestionRef.current = { id: String(visibleQuestionId), since: Date.now() };
+  }, [visibleQuestionId]);
+
+  // Keep the API server awake while the test is open
+  useEffect(() => {
+    const timer = setInterval(() => ApiService.ping(), KEEP_AWAKE_MS);
+    return () => clearInterval(timer);
+  }, []);
+
+  // One submit only, whether from a button, the exit dialog or the timer
+  const submittingRef = useRef(false);
+  const submit = async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    creditActiveQuestion();
+    try {
+      const timeSpent = Math.floor((Date.now() - startTime) / 1000);
+      const questionTimes = Object.fromEntries(
+        Object.entries(questionTimesRef.current).map(([id, sec]) => [id, Math.round(sec)])
+      );
+      await onSubmit(userAnswers, timeSpent, { questionTimes, flagged: Array.from(flaggedQuestions) });
+    } catch (error) {
+      console.error('Submit failed:', error);
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
 
   // Reset question index when questions change - ALWAYS CALL THIS HOOK
   useEffect(() => {
@@ -167,16 +228,7 @@ export function TestTakingOverlay({
     });
   };
 
-  const handleSubmit = async () => {
-    setIsSubmitting(true);
-    try {
-      const timeSpent = Math.floor((Date.now() - startTime) / 1000);
-      await onSubmit(userAnswers, timeSpent);
-    } catch (error) {
-      console.error('Submit failed:', error);
-      setIsSubmitting(false);
-    }
-  };
+  const handleSubmit = () => submit();
 
   const formatTime = (seconds: number) => {
     const minutes = Math.floor(seconds / 60);
@@ -399,10 +451,13 @@ export function TestTakingOverlay({
                   {safeCurrentQuestionIndex === questions.length - 1 ? (
                     <Button
                       onClick={handleSubmit}
+                      disabled={isSubmitting}
+                      aria-busy={isSubmitting}
                       size="lg"
-                      className="px-6 py-3 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium"
+                      className="px-6 py-3 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium gap-2"
                     >
-                      Submit Test
+                      {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                      {isSubmitting ? 'Saving…' : 'Submit Test'}
                     </Button>
                   ) : (
                     <Button
@@ -435,10 +490,13 @@ export function TestTakingOverlay({
                 {safeCurrentQuestionIndex === questions.length - 1 ? (
                   <Button
                     onClick={handleSubmit}
+                    disabled={isSubmitting}
+                    aria-busy={isSubmitting}
                     size="sm"
-                    className="px-8 py-3 bg-slate-900 hover:bg-slate-800 text-white text-base font-medium"
+                    className="px-8 py-3 bg-slate-900 hover:bg-slate-800 text-white text-base font-medium gap-2"
                   >
-                    Submit Test
+                    {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                    {isSubmitting ? 'Saving your answers…' : 'Submit Test'}
                   </Button>
                 ) : (
                   <Button
@@ -561,6 +619,7 @@ export function TestTakingOverlay({
                 setShowExitModal(false);
                 await handleSubmit(); // Submit the test first, which will navigate to the summary
               }}
+              disabled={isSubmitting}
               className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white"
             >
               Submit and Exit

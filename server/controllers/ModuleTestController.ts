@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { supabase } from '../lib/supabase';
 import { aiService, AIUnavailableError } from '../services/AIService';
+import { analyseTest } from '../services/analysis/TestAnalysis.js';
 
 export class ModuleTestController {
   /**
@@ -339,70 +340,59 @@ export class ModuleTestController {
   /**
    * Submit test answers and create result
    * POST /api/tests/:testId/submit
+   * Body: { answers: {questionId: answer}, timeSpent: seconds,
+   *         questionTimes?: {questionId: seconds}, flagged?: questionId[] }
+   *
+   * Replies as soon as the score is saved; the AI analysis then starts in the
+   * background, and the summary page picks it up (insights_status).
    */
   static async submitTest(req: Request, res: Response) {
     try {
       const { testId } = req.params;
-      const { answers, timeSpent } = req.body;
+      const { answers = {}, timeSpent = 0, questionTimes = {}, flagged = [] } = req.body ?? {};
       const userId = req.user?.id;
 
-      // Get test and questions
-      const { data: test } = await supabase
-        .from('tests')
-        .select('*, module_id')
-        .eq('id', testId)
-        .eq('user_id', userId)
-        .single();
+      // Independent reads in parallel: each is a round trip to the database
+      const [{ data: test }, { data: questions }, { data: existingResult }] = await Promise.all([
+        supabase.from('tests').select('id, module_id, course_id').eq('id', testId).eq('user_id', userId).single(),
+        supabase.from('questions').select('id, correct_answer').eq('test_id', testId).order('question_order'),
+        // A test is submitted once. A repeated submit (double click, retry after
+        // a dropped connection) gets the original result back.
+        supabase.from('test_results').select('*').eq('test_id', testId).eq('user_id', userId).maybeSingle(),
+      ]);
 
       if (!test) {
         return res.status(404).json({ message: 'Test not found' });
       }
-
-      const { data: questions } = await supabase
-        .from('questions')
-        .select('*')
-        .eq('test_id', testId)
-        .order('question_order');
-
-      if (!questions) {
+      if (!questions?.length) {
         return res.status(404).json({ message: 'Questions not found' });
       }
-
-      // A test is submitted once. A repeated submit (double click, retry after a
-      // dropped connection) gets the original result back.
-      const { data: existingResult } = await supabase
-        .from('test_results')
-        .select('*')
-        .eq('test_id', testId)
-        .maybeSingle();
       if (existingResult) {
         return res.json({ result: existingResult, testId });
       }
 
-      // Process answers
+      const flaggedSet = new Set<string>(Array.isArray(flagged) ? flagged.map(String) : []);
+      const averageTime = Math.round(Number(timeSpent) / questions.length) || 0;
       let correctCount = 0;
-      const userAnswersToInsert = [];
-
-      for (const question of questions) {
+      const userAnswersToInsert = questions.map((question: any) => {
         const userAnswer = answers[question.id];
         const isCorrect = String(userAnswer || '').trim().toLowerCase() === String(question.correct_answer || '').trim().toLowerCase();
-        
         if (isCorrect) correctCount++;
-
-        userAnswersToInsert.push({
+        const seconds = Number(questionTimes?.[question.id]);
+        return {
           test_id: testId,
           question_id: question.id,
           user_id: userId,
           user_answer: userAnswer || '',
           is_correct: isCorrect,
-          time_spent_seconds: Math.floor(timeSpent / questions.length),
-        });
-      }
+          // Real time on this question when the client measured it (older clients send only the total)
+          time_spent_seconds: Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds) : averageTime,
+          flagged: flaggedSet.has(question.id),
+        };
+      });
 
       // Create the result first: the unique index on test_results.test_id makes
       // this the step that decides which of two simultaneous submits wins.
-      const scorePercentage = (correctCount / questions.length) * 100;
-      
       const { data: result, error: resultError } = await supabase
         .from('test_results')
         .insert({
@@ -412,9 +402,10 @@ export class ModuleTestController {
           user_id: userId,
           total_questions: questions.length,
           correct_answers: correctCount,
-          score_percentage: scorePercentage,
+          score_percentage: (correctCount / questions.length) * 100,
           total_time_seconds: timeSpent,
           average_time_per_question: timeSpent / questions.length,
+          insights_status: 'pending',
         })
         .select()
         .single();
@@ -422,30 +413,26 @@ export class ModuleTestController {
       if (resultError) {
         if (resultError.code === '23505') {
           // Lost the race to a simultaneous submit of the same test
-          const { data: winner } = await supabase
-            .from('test_results')
-            .select('*')
-            .eq('test_id', testId)
-            .single();
+          const { data: winner } = await supabase.from('test_results').select('*').eq('test_id', testId).single();
           if (winner) return res.json({ result: winner, testId });
         }
         console.error('Failed to insert test result:', resultError);
         throw new Error('Failed to create test result');
       }
 
-      const { error: answersError } = await supabase.from('user_answers').insert(userAnswersToInsert);
+      const [{ error: answersError }] = await Promise.all([
+        supabase.from('user_answers').insert(userAnswersToInsert),
+        supabase.from('tests').update({ status: 'completed', completed_at: new Date().toISOString() }).eq('id', testId),
+      ]);
       if (answersError) {
         // The score is already saved; only the per-question review is affected
         console.error('Failed to save answers for test', testId, answersError);
       }
 
-      // Update test status
-      await supabase
-        .from('tests')
-        .update({ status: 'completed', completed_at: new Date().toISOString() })
-        .eq('id', testId);
+      res.json({ result, testId });
 
-      return res.json({ result, testId });
+      // After replying: the analysis needs the saved answers, and takes a few seconds
+      void analyseTest(testId, userId!).catch((err) => console.error('Analysis failed for test', testId, err));
     } catch (error) {
       console.error('Submit test error:', error);
       return res.status(500).json({ message: 'Failed to submit test' });
@@ -453,73 +440,30 @@ export class ModuleTestController {
   }
 
   /**
-   * Request AI insights for a test result
+   * Get (or regenerate) the AI analysis of a test result.
    * POST /api/tests/:testId/insights/request
+   * Joins the analysis already running for this test, if any.
    */
   static async requestInsights(req: Request, res: Response) {
     try {
       const { testId } = req.params;
       const userId = req.user?.id;
 
-      // Get test result
-      const { data: result } = await supabase
+      const { data: existing } = await supabase
         .from('test_results')
-        .select('*')
+        .select('id')
         .eq('test_id', testId)
         .eq('user_id', userId)
-        .single();
-
-      if (!result) {
+        .maybeSingle();
+      if (!existing) {
         return res.status(404).json({ message: 'Test result not found' });
       }
 
-      // Get questions and answers
-      const { data: questions } = await supabase
-        .from('questions')
-        .select('*')
-        .eq('test_id', testId);
+      const analysis = await analyseTest(testId, userId!);
+      if (!analysis) throw new Error('Analysis could not be generated');
 
-      const { data: userAnswers } = await supabase
-        .from('user_answers')
-        .select('*')
-        .eq('test_id', testId)
-        .eq('user_id', userId);
-
-      // Generate insights
-      const insights = await aiService.generateTestInsights({
-        score: result.score_percentage,
-        totalQuestions: result.total_questions,
-        questions: questions || [],
-        userAnswers: Object.fromEntries((userAnswers || []).map(a => [a.question_id, a.user_answer])),
-        correctAnswers: Object.fromEntries((questions || []).map(q => [q.id, q.correct_answer])),
-        testTitle: 'Module Test',
-        sourceContent: '',
-      });
-
-      const { data: updatedResult, error: updateError } = await supabase
-        .from('test_results')
-        .update({
-          insights_requested: true,
-          insights_generated_at: new Date().toISOString(),
-          insights_text: insights.overallPerformance,
-          weak_areas: JSON.stringify(insights.weaknesses),
-          strong_areas: JSON.stringify(insights.strengths),
-          recommendations: insights.studyRecommendations.join('\n'),
-        })
-        .eq('id', result.id)
-        .select()
-        .single();
-
-      if (updateError) throw updateError;
-
-      // Parse JSON fields
-      const finalResult = {
-        ...updatedResult,
-        weak_areas: typeof updatedResult.weak_areas === 'string' ? JSON.parse(updatedResult.weak_areas) : updatedResult.weak_areas,
-        strong_areas: typeof updatedResult.strong_areas === 'string' ? JSON.parse(updatedResult.strong_areas) : updatedResult.strong_areas,
-      };
-
-      return res.json(finalResult);
+      const { data: updatedResult } = await supabase.from('test_results').select('*').eq('id', existing.id).single();
+      return res.json(updatedResult);
     } catch (error) {
       console.error('Request insights error:', error);
       return res.status(500).json({ message: 'Failed to generate insights' });

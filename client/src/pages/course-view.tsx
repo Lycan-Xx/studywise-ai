@@ -15,7 +15,7 @@ export default function CourseView() {
   const search = useSearch();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const { currentCourse, modules, isLoadingCourse, isGenerating, loadCourse, retryCourse } = useCourseStore();
+  const { currentCourse, modules, isLoadingCourse, isGenerating, loadCourse, refreshModules, retryCourse } = useCourseStore();
 
   const [loadFailed, setLoadFailed] = useState(false);
   const [scores, setScores] = useState<Record<string, ModuleScore>>({});
@@ -44,6 +44,19 @@ export default function CourseView() {
   const courseReady = !!currentCourse && currentCourse.id === courseId; // ignore a previously viewed course
   const current = courseReady ? modules.find((m) => m.id === requestedId) ?? modules[0] : undefined;
   const currentIndex = current ? modules.findIndex((m) => m.id === current.id) : -1;
+
+  // Modules are formatted in the background after a course is created (or first
+  // opened); pick up each one as it's ready, for up to 3 minutes.
+  const formatting = courseReady && modules.some((m) => m.format_status === 'pending');
+  useEffect(() => {
+    if (!formatting || !courseId) return;
+    let polls = 0;
+    const timer = setInterval(() => {
+      if (++polls > 36) return clearInterval(timer);
+      refreshModules(courseId).catch(() => {});
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [formatting, courseId]);
 
   // Start each module at the top
   useEffect(() => {

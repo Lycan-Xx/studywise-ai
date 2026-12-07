@@ -288,6 +288,103 @@ export class DocumentProcessor {
   }
 
   /**
+   * Convert mammoth's HTML to Markdown: headings, paragraphs, bullet and
+   * numbered lists (nested), bold/italic, tables. Images are dropped.
+   */
+  static htmlToMarkdown(html: string): string {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+
+    const inline = (node: Node): string => {
+      if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? '').replace(/\s+/g, ' ');
+      if (node.nodeType !== Node.ELEMENT_NODE) return '';
+      const el = node as HTMLElement;
+      const inner = Array.from(el.childNodes).map(inline).join('');
+      const wrap = (mark: string) => {
+        const t = inner.trim();
+        if (!t) return inner;
+        // keep surrounding spaces outside the markers
+        return inner.replace(t, `${mark}${t}${mark}`);
+      };
+      switch (el.tagName.toLowerCase()) {
+        case 'strong':
+        case 'b':
+          return wrap('**');
+        case 'em':
+        case 'i':
+          return wrap('*');
+        case 'br':
+          return '\n';
+        case 'img':
+          return '';
+        default:
+          return inner;
+      }
+    };
+
+    const list = (el: Element, depth: number): string[] => {
+      const ordered = el.tagName.toLowerCase() === 'ol';
+      const lines: string[] = [];
+      let n = 1;
+      for (const li of Array.from(el.children)) {
+        if (li.tagName.toLowerCase() !== 'li') continue;
+        const nested = Array.from(li.children).filter((c) => /^(ul|ol)$/i.test(c.tagName));
+        const own = Array.from(li.childNodes)
+          .filter((c) => !(c instanceof Element && /^(ul|ol)$/i.test(c.tagName)))
+          .map(inline)
+          .join('')
+          .trim();
+        lines.push(`${'  '.repeat(depth)}${ordered ? `${n++}.` : '-'} ${own}`);
+        for (const sub of nested) lines.push(...list(sub, depth + 1));
+      }
+      return lines;
+    };
+
+    const table = (el: Element): string[] => {
+      const rows = Array.from(el.querySelectorAll('tr')).map((tr) =>
+        Array.from(tr.children).map((cell) => inline(cell).trim().replace(/\|/g, '\\|').replace(/\n/g, ' '))
+      );
+      if (!rows.length) return [];
+      const width = Math.max(...rows.map((r) => r.length));
+      const pad = (r: string[]) => [...r, ...Array(width - r.length).fill('')];
+      return [
+        `| ${pad(rows[0]).join(' | ')} |`,
+        `| ${Array(width).fill('---').join(' | ')} |`,
+        ...rows.slice(1).map((r) => `| ${pad(r).join(' | ')} |`),
+      ];
+    };
+
+    const blocks: string[] = [];
+    const walk = (parent: Element) => {
+      for (const node of Array.from(parent.childNodes)) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          const t = (node.textContent ?? '').trim();
+          if (t) blocks.push(t);
+          continue;
+        }
+        if (!(node instanceof Element)) continue;
+        const tag = node.tagName.toLowerCase();
+        if (/^h[1-6]$/.test(tag)) {
+          const t = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+          if (t) blocks.push(`${'#'.repeat(Number(tag[1]))} ${t}`);
+        } else if (tag === 'p') {
+          const t = inline(node).trim();
+          if (t) blocks.push(t);
+        } else if (tag === 'ul' || tag === 'ol') {
+          const lines = list(node, 0);
+          if (lines.length) blocks.push(lines.join('\n'));
+        } else if (tag === 'table') {
+          const lines = table(node);
+          if (lines.length) blocks.push(lines.join('\n'));
+        } else {
+          walk(node);
+        }
+      }
+    };
+    walk(doc.body);
+    return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  /**
    * Process DOCX files using mammoth.js.
    * mammoth converts to HTML which preserves heading levels (h1–h4) — we extract
    * those before discarding the HTML, giving us the most reliable heading data
@@ -305,10 +402,9 @@ export class DocumentProcessor {
         console.warn('Mammoth conversion warnings:', result.messages);
       }
 
-      // Extract plain text from HTML for the content field
-      const parser = new DOMParser();
-      const htmlDoc = parser.parseFromString(result.value, 'text/html');
-      const text = htmlDoc.body.innerText || htmlDoc.body.textContent || '';
+      // Keep Word's structure (headings, lists, bold, tables) as Markdown, so
+      // modules read like the original document instead of a wall of text
+      const text = this.htmlToMarkdown(result.value);
 
       if (!text.trim()) {
         throw new Error('No text content found in DOCX. The file might be empty or corrupted.');
