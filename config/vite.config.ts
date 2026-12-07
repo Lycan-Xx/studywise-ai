@@ -1,13 +1,42 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
 import { fileURLToPath } from "url";
 import runtimeErrorOverlay from "@replit/vite-plugin-runtime-error-modal";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const envDir = path.resolve(__dirname, "..");
+
+/**
+ * Every VITE_* variable can end up in the public JavaScript bundle, so a
+ * secret must never have that prefix. Fail the build instead of shipping one.
+ * The Supabase anon key is designed to be public (it is protected by RLS).
+ */
+const PUBLIC_VITE_VARS = new Set(["VITE_SUPABASE_URL", "VITE_SUPABASE_ANON_KEY", "VITE_API_URL", "VITE_SITE_URL", "VITE_APP_NAME"]);
+function noSecretsInBundle(): Plugin {
+  return {
+    name: "no-secrets-in-bundle",
+    apply: "build",
+    config(_config, { mode }) {
+      const env = loadEnv(mode, envDir, "VITE_");
+      const leaking = Object.entries(env)
+        .filter(([name, value]) => value && !PUBLIC_VITE_VARS.has(name))
+        .filter(([name]) => /KEY|SECRET|TOKEN|PASSWORD|SERVICE_ROLE/i.test(name))
+        .map(([name]) => name);
+      if (leaking.length) {
+        throw new Error(
+          `Refusing to build: ${leaking.join(", ")} would be published in the client bundle. ` +
+            "Remove these VITE_ variables (from .env and the Netlify environment) — the server " +
+            "reads the un-prefixed names — and rotate any key that was deployed before."
+        );
+      }
+    },
+  };
+}
 
 export default defineConfig(async () => ({
   plugins: [
+    noSecretsInBundle(),
     react(),
     runtimeErrorOverlay(),
     ...(process.env.NODE_ENV !== "production" &&
@@ -15,7 +44,7 @@ export default defineConfig(async () => ({
       ? [(await import("@replit/vite-plugin-cartographer")).cartographer()]
       : []),
   ],
-  envDir: path.resolve(__dirname, ".."), // Look for .env files in the project root
+  envDir, // Look for .env files in the project root
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "../client/src"),
