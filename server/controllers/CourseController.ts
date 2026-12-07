@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { supabase } from '../lib/supabase';
 import { aiService } from '../services/AIService';
 import { formatCourse, needsFormatting, tidyText } from '../services/formatting/ModuleFormatter.js';
-import { rebuildCourse, rebuildStatus, RebuildError, MIGRATION_NEEDED } from '../services/CourseRebuild.js';
+import { rebuildCourse, rebuildStatus, courseResultCount, RebuildError, MIGRATION_NEEDED } from '../services/CourseRebuild.js';
 import { isModuleLength, type ModuleLength } from '../services/moduleSplitter.js';
 
 /** Longest course title and instructions accepted */
@@ -408,6 +408,7 @@ export class CourseController {
       }
 
       const builtContext = builtError ? course.user_context : built?.built_context ?? course.user_context;
+      const resultsCount = await courseResultCount(courseId).catch(() => null);
       return res.json({
         title: course.title,
         user_context: course.user_context ?? '',
@@ -424,6 +425,8 @@ export class CourseController {
           },
         ],
         rebuild,
+        /** Test results a rebuild would delete */
+        results_count: resultsCount,
         migration_needed: migrationNeeded,
       });
     } catch (error) {
@@ -434,7 +437,10 @@ export class CourseController {
 
   /**
    * Rebuild a course's modules with its current instructions
-   * POST /api/courses/:courseId/rebuild  { module_length? }
+   * POST /api/courses/:courseId/rebuild  { module_length?, discard_scores? }
+   *
+   * Deletes the course's test results; refused (409) for a course that has
+   * results unless discard_scores is true (the student confirmed).
    */
   static async rebuild(req: Request, res: Response) {
     try {
@@ -446,7 +452,7 @@ export class CourseController {
       }
       const moduleLength: ModuleLength = requested ?? (await currentModuleLength(courseId));
 
-      const outcome = await rebuildCourse(courseId, userId, moduleLength);
+      const outcome = await rebuildCourse(courseId, userId, moduleLength, req.body?.discard_scores === true);
       const { data: course } = await supabase.from('courses').select(COURSE_COLUMNS).eq('id', courseId).single();
       return res.json({ course, outcome, rebuild: await rebuildStatus(courseId, userId) });
     } catch (error) {
@@ -458,13 +464,14 @@ export class CourseController {
    * Split a course saved as a single module ("Split into modules")
    * POST /api/courses/:courseId/retry
    *
-   * The same safe rebuild as above, with the course's module length.
+   * The same rebuild as above, with the course's module length.
+   * POST /api/courses/:courseId/retry  { discard_scores? }
    */
   static async retryGeneration(req: Request, res: Response) {
     try {
       const { courseId } = req.params;
       const userId = req.user!.id;
-      await rebuildCourse(courseId, userId, await currentModuleLength(courseId));
+      await rebuildCourse(courseId, userId, await currentModuleLength(courseId), req.body?.discard_scores === true);
       const { data: course } = await supabase.from('courses').select(COURSE_COLUMNS).eq('id', courseId).single();
       return res.json(course);
     } catch (error) {
