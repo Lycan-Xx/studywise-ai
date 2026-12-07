@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, useLocation } from 'wouter';
 import { Button } from '../components/ui/button';
 import {
@@ -17,6 +17,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { ApiService } from '../services/apiService';
+import { useLiveUpdates } from '@/lib/realtime';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -75,9 +76,14 @@ interface UserAnswer {
   flagged?: boolean;
 }
 
-/** How often, and how long, to wait for the analysis that starts on submit */
-const POLL_MS = 2500;
-const POLL_LIMIT = 36; // ≈ 90 s
+/**
+ * How long to wait for the analysis that starts on submit, and how often to
+ * check: a live update normally says when it's ready, so with live updates the
+ * check is only a safety net.
+ */
+const WAIT_MS = 90_000;
+const CHECK_MS = 2500;
+const LIVE_CHECK_MS = 15_000;
 
 const formatTime = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
 
@@ -123,31 +129,36 @@ export default function TestSummary() {
   };
 
   // The analysis starts on the server right after submitting: wait for it
-  const polls = useRef(0);
   const analysisPending = result?.insights_status === 'pending';
+
+  const checkResult = useCallback(async () => {
+    try {
+      const fresh: TestResult = await ApiService.getTestResult(testId!);
+      if (fresh.insights_status !== 'pending') setResult(fresh);
+    } catch {
+      // keep waiting; a dropped request is not a failure
+    }
+  }, [testId]);
+
+  const live = useLiveUpdates(analysisPending, (e) => {
+    if (e.type === 'analysis_ready' && e.testId === testId) void checkResult();
+    // (Re)connected: it may have finished while not listening
+    if (e.type === 'connected') void checkResult();
+  });
+
   useEffect(() => {
     if (!analysisPending) return;
-    polls.current = 0;
     setAnalysisSlow(false);
-    const timer = setInterval(async () => {
-      polls.current++;
-      if (polls.current > POLL_LIMIT) {
-        clearInterval(timer);
-        setAnalysisSlow(true);
-        return;
-      }
-      try {
-        const fresh: TestResult = await ApiService.getTestResult(testId!);
-        if (fresh.insights_status !== 'pending') {
-          clearInterval(timer);
-          setResult(fresh);
-        }
-      } catch {
-        // keep waiting; a dropped request is not a failure
-      }
-    }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [analysisPending, testId]);
+    const timer = setInterval(checkResult, live ? LIVE_CHECK_MS : CHECK_MS);
+    const giveUp = setTimeout(() => {
+      clearInterval(timer);
+      setAnalysisSlow(true);
+    }, WAIT_MS);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(giveUp);
+    };
+  }, [analysisPending, live, checkResult]);
 
   const handleRequestInsights = async () => {
     setRequestingInsights(true);

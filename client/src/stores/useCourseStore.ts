@@ -93,6 +93,8 @@ interface CourseState {
   loadCourse: (courseId: string) => Promise<void>;
   /** Re-fetch modules without a loading state (formatted text arriving) */
   refreshModules: (courseId: string) => Promise<void>;
+  /** Fetch one module (its formatted version is ready) and swap it in */
+  refreshModule: (courseId: string, moduleId: string) => Promise<void>;
   retryCourse: (courseId: string) => Promise<Course>;
   selectModule: (moduleId: string) => void;
   
@@ -210,6 +212,16 @@ export const useCourseStore = create<CourseState>()(
         }
         queryClient.setQueryData<CourseBundle>(queryKeys.course(courseId), (old) => (old ? { ...old, modules } : old));
         if (get().currentCourse?.id === courseId) set({ modules });
+      },
+
+      refreshModule: async (courseId: string, moduleId: string) => {
+        const response = await ApiService.get(`/api/courses/${courseId}/modules?module=${encodeURIComponent(moduleId)}`);
+        if (!response.ok) return;
+        const [fresh]: Module[] = await response.json();
+        if (!fresh) return;
+        const swap = (list: Module[]) => list.map((m) => (m.id === fresh.id ? fresh : m));
+        queryClient.setQueryData<CourseBundle>(queryKeys.course(courseId), (old) => (old ? { ...old, modules: swap(old.modules) } : old));
+        if (get().currentCourse?.id === courseId) set({ modules: swap(get().modules) });
       },
 
       retryCourse: async (courseId: string) => {

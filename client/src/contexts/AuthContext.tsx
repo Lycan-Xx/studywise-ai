@@ -5,6 +5,8 @@ import { supabase } from '@/lib/supabase'
 import { useResultsStore } from '@/stores/useResultsStore'
 import { useCourseStore } from '@/stores/useCourseStore'
 import { queryClient } from '@/lib/queryClient'
+import { switchSavedCache } from '@/lib/persistCache'
+import { setLiveUser } from '@/lib/realtime'
 
 interface AuthContextType {
   user: User | null
@@ -41,7 +43,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 
   useEffect(() => {
     // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }: { data: { session: Session | null } }) => {
+    supabase.auth.getSession().then(async ({ data: { session } }: { data: { session: Session | null } }) => {
+      const id = session?.user?.id ?? null
+      // Show this user's saved data on the first screen (IndexedDB: milliseconds)
+      await switchSavedCache(id)
+      setLiveUser(id)
       setSession(session)
       setUser(session?.user ?? null)
       setLoading(false)
@@ -62,12 +68,17 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           localStorage.removeItem('studywise-test')
           console.log('Cleared user-specific caches on auth change')
         }
+        // Stops saving the previous person's data first, then loads this user's
+        const restored = switchSavedCache(newUserId)
         // Signed out or switched account: drop the previous person's data
         if (previousUserId.current !== null) {
           queryClient.clear()
           useCourseStore.getState().reset()
         }
         previousUserId.current = newUserId
+        // Not inside this callback: Supabase calls made here can deadlock its auth lock
+        setTimeout(() => setLiveUser(newUserId), 0)
+        await restored
       }
 
       setSession(session)
