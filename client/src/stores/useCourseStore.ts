@@ -32,6 +32,8 @@ export interface Course {
   last_studied_at?: string;
 }
 
+export type GenerationStage = 'reading' | 'organizing';
+
 interface CourseState {
   // Current course being viewed
   currentCourse: Course | null;
@@ -40,6 +42,8 @@ interface CourseState {
   
   // Loading states
   isGenerating: boolean;
+  /** Which part of course generation is running (drives the progress overlay) */
+  generationStage: GenerationStage | null;
   isLoadingCourse: boolean;
   generationError: string | null;
   
@@ -73,6 +77,7 @@ export const useCourseStore = create<CourseState>()(
       currentModule: null,
       modules: [],
       isGenerating: false,
+      generationStage: null,
       isLoadingCourse: false,
       generationError: null,
 
@@ -87,7 +92,7 @@ export const useCourseStore = create<CourseState>()(
       setGenerationError: (error) => set({ generationError: error }),
 
       generateCourse: async (file: File, context?: string) => {
-        set({ isGenerating: true, generationError: null });
+        set({ isGenerating: true, generationStage: 'reading', generationError: null });
         
         try {
           // Extract file content + structural headings detected client-side
@@ -99,6 +104,8 @@ export const useCourseStore = create<CourseState>()(
             `${processed.headings.length} headings (${processed.detectionMethod})`
           );
 
+          set({ generationStage: 'organizing' });
+
           // Call backend API via ApiService
           const course = await ApiService.generateCourse({
             filename: file.name,
@@ -109,11 +116,11 @@ export const useCourseStore = create<CourseState>()(
             headingDetectionMethod: processed.detectionMethod, // NEW: confidence signal
           });
 
-          set({ currentCourse: course, isGenerating: false });
+          set({ currentCourse: course, isGenerating: false, generationStage: null });
           return course;
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-          set({ generationError: errorMessage, isGenerating: false });
+          set({ generationError: errorMessage, isGenerating: false, generationStage: null });
           throw error;
         }
       },
@@ -204,6 +211,7 @@ export const useCourseStore = create<CourseState>()(
         currentModule: null,
         modules: [],
         isGenerating: false,
+        generationStage: null,
         isLoadingCourse: false,
         generationError: null,
       }),
@@ -226,7 +234,7 @@ async function extractFileContent(file: File): Promise<ProcessedDocument> {
 function getFileType(filename: string): 'pdf' | 'docx' | 'txt' | 'md' {
   const ext = filename.split('.').pop()?.toLowerCase();
   if (ext === 'pdf') return 'pdf';
-  if (ext === 'docx' || ext === 'doc') return 'docx';
+  if (ext === 'docx') return 'docx';
   if (ext === 'md' || ext === 'markdown') return 'md';
   return 'txt';
 }

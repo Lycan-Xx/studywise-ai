@@ -62,10 +62,10 @@ export class DocumentProcessor {
       'text/markdown',
       'application/pdf',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'application/msword'
+      // Legacy .doc (application/msword) is binary; mammoth can only read .docx
     ];
     
-    const supportedExtensions = ['.txt', '.md', '.pdf', '.docx', '.doc'];
+    const supportedExtensions = ['.txt', '.md', '.pdf', '.docx'];
     
     return supportedTypes.includes(file.type) || 
            supportedExtensions.some(ext => file.name.toLowerCase().endsWith(ext));
