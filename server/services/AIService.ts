@@ -92,6 +92,10 @@ interface AIProvider {
 //           Update to deepseek-v4-flash before then.
 // ──────────────────────────────────────────────────────────────────────────
 
+// Upper bound on generated tokens per request. Must fit the largest valid
+// response (e.g. 20 questions with explanations + source quotes).
+const MAX_OUTPUT_TOKENS = 8192;
+
 class MultiProviderAIService {
   private providers: Map<string, AIProvider> = new Map();
   private geminiAI: GoogleGenerativeAI | null = null;
@@ -418,7 +422,13 @@ class MultiProviderAIService {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.3 },
+            generationConfig: {
+              temperature: 0.3,
+              maxOutputTokens: MAX_OUTPUT_TOKENS,
+              // Thinking tokens count against maxOutputTokens and add latency;
+              // extracting questions from given text doesn't need them.
+              thinkingConfig: { thinkingBudget: 0 },
+            },
           }),
           signal: controller.signal,
         }
@@ -430,7 +440,11 @@ class MultiProviderAIService {
       }
 
       const data = await response.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const candidate = data?.candidates?.[0];
+      if (candidate?.finishReason === "MAX_TOKENS") {
+        throw new Error(`Response truncated: Gemini output exceeded ${MAX_OUTPUT_TOKENS} tokens`);
+      }
+      const text = candidate?.content?.parts?.[0]?.text;
       if (!text) throw new Error("Invalid response format from Gemini API");
 
       clearTimeout(timeoutId);
@@ -511,7 +525,8 @@ class MultiProviderAIService {
     model: string,
     prompt: string,
     extraHeaders: Record<string, string> = {},
-    timeoutMs = 45_000
+    timeoutMs = 45_000,
+    extraBody: Record<string, unknown> = {}
   ): Promise<string> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -527,8 +542,11 @@ class MultiProviderAIService {
         body: JSON.stringify({
           model,
           messages: [{ role: "user", content: prompt }],
-          max_tokens: 2000,
+          // 2,000 truncated 20-question tests and every module-split response.
+          // Providers bill only the tokens actually generated, so a higher cap is free.
+          max_tokens: MAX_OUTPUT_TOKENS,
           temperature: 0.3,
+          ...extraBody,
         }),
         signal: controller.signal,
       });
@@ -540,7 +558,16 @@ class MultiProviderAIService {
 
       const data = await response.json();
       clearTimeout(timeoutId);
-      return data.choices[0].message.content as string;
+
+      const choice = data?.choices?.[0];
+      const content = choice?.message?.content;
+      if (typeof content !== "string" || content.length === 0) {
+        throw new Error("Invalid response format: empty completion");
+      }
+      if (choice.finish_reason === "length") {
+        throw new Error(`Response truncated: output exceeded ${MAX_OUTPUT_TOKENS} tokens`);
+      }
+      return content;
     } catch (error) {
       clearTimeout(timeoutId);
       if (error instanceof Error && error.name === "AbortError") {
