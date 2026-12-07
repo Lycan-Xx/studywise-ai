@@ -40,8 +40,8 @@ const CDN_URL = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${RELIABLE_CDN_VE
 // - Use local in development for consistency and offline work
 
 // Check if we're in development mode (Vite-specific)
-// @ts-ignore - import.meta.env might not be defined in all environments
-const isDevelopment = typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'development';
+// Direct reference (no ?.) so Vite replaces just this value, not the whole env object
+const isDevelopment = import.meta.env.MODE === 'development';
 
 if (isDevelopment) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = LOCAL_URL;
