@@ -120,6 +120,13 @@ export function cleanOcrText(raw: string): { text: string; uncertainCount: numbe
   };
 }
 
+interface RawOcr {
+  text: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+}
+
 async function fetchJson(url: string, init: RequestInit, timeoutMs: number): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -150,7 +157,7 @@ function requireKey(name: string): string {
   return key;
 }
 
-async function ocrGemini(model: string, image: OcrImage, prompt: string, timeoutMs: number) {
+async function ocrGemini(model: string, image: OcrImage, prompt: string, timeoutMs: number): Promise<RawOcr> {
   const key = requireKey("GEMINI_API_KEY");
   const generationConfig: Record<string, unknown> = { temperature: 0, maxOutputTokens: 8192 };
   // OCR needs no reasoning; thinking only adds latency and tokens.
@@ -183,7 +190,7 @@ async function ocrGemini(model: string, image: OcrImage, prompt: string, timeout
   };
 }
 
-async function ocrOpenRouter(model: string, image: OcrImage, prompt: string, timeoutMs: number) {
+async function ocrOpenRouter(model: string, image: OcrImage, prompt: string, timeoutMs: number): Promise<RawOcr> {
   const key = requireKey("OPENROUTER_API_KEY");
   const data = await fetchJson(
     "https://openrouter.ai/api/v1/chat/completions",
@@ -225,7 +232,7 @@ async function ocrOpenRouter(model: string, image: OcrImage, prompt: string, tim
   };
 }
 
-async function ocrMistral(model: string, image: OcrImage, _prompt: string, timeoutMs: number) {
+async function ocrMistral(model: string, image: OcrImage, _prompt: string, timeoutMs: number): Promise<RawOcr> {
   // Dedicated OCR endpoint: no prompt, returns Markdown per page. It has no
   // [?word]/[illegible] convention, so its uncertainty counts are always 0.
   const key = requireKey("MISTRAL_API_KEY");
@@ -254,7 +261,7 @@ export async function ocrWithModel(spec: string, image: OcrImage, opts: OcrOptio
   const timeoutMs = opts.timeoutMs ?? 90_000;
   const started = Date.now();
 
-  const raw =
+  const raw: RawOcr =
     provider === "gemini"
       ? await ocrGemini(model, image, prompt, timeoutMs)
       : provider === "openrouter"
@@ -268,7 +275,7 @@ export async function ocrWithModel(spec: string, image: OcrImage, opts: OcrOptio
     latencyMs: Date.now() - started,
     inputTokens: raw.inputTokens,
     outputTokens: raw.outputTokens,
-    costUsd: (raw as any).costUsd,
+    costUsd: raw.costUsd,
   };
 }
 
