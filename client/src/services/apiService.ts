@@ -86,6 +86,17 @@ export class ApiService {
     });
   }
 
+  static async patch(endpoint: string, data?: any): Promise<Response> {
+    const url = this.getFullUrl(endpoint);
+    const headers = await this.getAuthHeaders();
+
+    return fetch(url, {
+      method: 'PATCH',
+      headers,
+      body: data ? JSON.stringify(data) : undefined,
+    });
+  }
+
   static async delete(endpoint: string): Promise<Response> {
     const url = this.getFullUrl(endpoint);
     const headers = await this.getAuthHeaders();
@@ -154,7 +165,28 @@ export class ApiService {
    */
   static async retryCourseGeneration(courseId: string): Promise<any> {
     const response = await this.post(`/api/courses/${courseId}/retry`);
-    if (!response.ok) throw new Error('Failed to retry course generation');
+    if (!response.ok) await this.throwResponseError(response, 'Failed to rebuild the course');
+    return response.json();
+  }
+
+  /** Change a course's title and/or instructions; returns the course */
+  static async updateCourse(courseId: string, changes: { title?: string; user_context?: string | null }): Promise<any> {
+    const response = await this.patch(`/api/courses/${courseId}`, changes);
+    if (!response.ok) await this.throwResponseError(response, 'Could not save the changes');
+    return response.json();
+  }
+
+  /** What the course settings panel shows */
+  static async getCourseSettings(courseId: string): Promise<any> {
+    const response = await this.get(`/api/courses/${courseId}/settings`);
+    if (!response.ok) await this.throwResponseError(response, 'Could not load the course settings');
+    return response.json();
+  }
+
+  /** Rebuild a course's modules with its current instructions */
+  static async rebuildCourse(courseId: string, moduleLength: 'short' | 'standard' | 'long'): Promise<any> {
+    const response = await this.post(`/api/courses/${courseId}/rebuild`, { module_length: moduleLength });
+    if (!response.ok) await this.throwResponseError(response, 'Could not rebuild the course');
     return response.json();
   }
 

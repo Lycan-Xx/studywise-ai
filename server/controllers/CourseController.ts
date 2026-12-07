@@ -2,6 +2,18 @@ import { Request, Response } from 'express';
 import { supabase } from '../lib/supabase';
 import { aiService } from '../services/AIService';
 import { formatCourse, needsFormatting, tidyText } from '../services/formatting/ModuleFormatter.js';
+import { rebuildCourse, rebuildStatus, RebuildError, MIGRATION_NEEDED } from '../services/CourseRebuild.js';
+import { isModuleLength, type ModuleLength } from '../services/moduleSplitter.js';
+
+/** Longest course title and instructions accepted */
+const TITLE_MAX = 150;
+const CONTEXT_MAX = 2000;
+
+function sendRebuildError(res: Response, error: unknown, fallback: string) {
+  if (error instanceof RebuildError) return res.status(error.status).json({ message: error.message });
+  console.error(`${fallback}:`, error);
+  return res.status(500).json({ message: fallback });
+}
 
 /**
  * Course fields the app uses. Leaves out the uploaded document (source_content)
@@ -298,120 +310,170 @@ export class CourseController {
   }
 
   /**
-   * Retry/Regenerate course generation
+   * Edit a course's title and/or instructions
+   * PATCH /api/courses/:courseId  { title?, user_context? }
+   *
+   * New instructions apply to the next test at once; rebuilding applies them
+   * to the modules (titles, key points).
+   */
+  static async updateCourse(req: Request, res: Response) {
+    try {
+      const { courseId } = req.params;
+      const userId = req.user!.id;
+      const changes: Record<string, string | null> = {};
+
+      if (req.body?.title !== undefined) {
+        const title = typeof req.body.title === 'string' ? req.body.title.replace(/\s+/g, ' ').trim() : '';
+        if (!title) return res.status(400).json({ message: 'The title cannot be empty.' });
+        if (title.length > TITLE_MAX) return res.status(400).json({ message: `Keep the title under ${TITLE_MAX} characters.` });
+        changes.title = title;
+      }
+      if (req.body?.user_context !== undefined) {
+        const raw = req.body.user_context;
+        if (raw !== null && typeof raw !== 'string') return res.status(400).json({ message: 'Instructions must be text.' });
+        const context = (raw ?? '').trim();
+        if (context.length > CONTEXT_MAX) {
+          return res.status(400).json({ message: `Keep the instructions under ${CONTEXT_MAX} characters.` });
+        }
+        changes.user_context = context || null;
+      }
+      if (!Object.keys(changes).length) return res.status(400).json({ message: 'Nothing to change.' });
+
+      const { data: current } = await supabase
+        .from('courses')
+        .select('user_context')
+        .eq('id', courseId)
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (!current) return res.status(404).json({ message: 'Course not found' });
+
+      // Remember which instructions the current modules were built with, the
+      // first time they change (courses created after migration 20261209090000)
+      if ('user_context' in changes) {
+        const { data: built, error: builtError } = await supabase
+          .from('courses')
+          .select('built_context')
+          .eq('id', courseId)
+          .maybeSingle();
+        if (!builtError && built && built.built_context === null && current.user_context) {
+          await supabase.from('courses').update({ built_context: current.user_context }).eq('id', courseId);
+        }
+      }
+
+      const { data: course, error } = await supabase
+        .from('courses')
+        .update(changes)
+        .eq('id', courseId)
+        .eq('user_id', userId)
+        .select(COURSE_COLUMNS)
+        .single();
+      if (error) throw error;
+      return res.json(course);
+    } catch (error) {
+      console.error('Update course error:', error);
+      return res.status(500).json({ message: 'Failed to update the course' });
+    }
+  }
+
+  /**
+   * What the course settings panel shows
+   * GET /api/courses/:courseId/settings
+   */
+  static async getCourseSettings(req: Request, res: Response) {
+    try {
+      const { courseId } = req.params;
+      const userId = req.user!.id;
+
+      const { data: course } = await supabase
+        .from('courses')
+        .select('id, title, user_context, source_filename, source_file_type, created_at')
+        .eq('id', courseId)
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (!course) return res.status(404).json({ message: 'Course not found' });
+
+      // Only the size of the source text, not the text itself
+      const [{ data: size }, { data: built, error: builtError }] = await Promise.all([
+        supabase.rpc('course_source_size', { p_course_id: courseId }),
+        supabase.from('courses').select('module_length, built_context').eq('id', courseId).maybeSingle(),
+      ]);
+
+      let rebuild = null;
+      let migrationNeeded = !!builtError;
+      try {
+        rebuild = await rebuildStatus(courseId, userId);
+      } catch (err) {
+        if (err === MIGRATION_NEEDED) migrationNeeded = true;
+        else throw err;
+      }
+
+      const builtContext = builtError ? course.user_context : built?.built_context ?? course.user_context;
+      return res.json({
+        title: course.title,
+        user_context: course.user_context ?? '',
+        module_length: (built?.module_length as ModuleLength) ?? 'standard',
+        /** The instructions changed since the modules were built */
+        instructions_changed: (course.user_context ?? '') !== (builtContext ?? ''),
+        sources: [
+          {
+            filename: course.source_filename,
+            file_type: course.source_file_type,
+            added_at: course.created_at,
+            characters: (size as any)?.characters ?? null,
+            words: (size as any)?.words ?? null,
+          },
+        ],
+        rebuild,
+        migration_needed: migrationNeeded,
+      });
+    } catch (error) {
+      console.error('Course settings error:', error);
+      return res.status(500).json({ message: 'Failed to load course settings' });
+    }
+  }
+
+  /**
+   * Rebuild a course's modules with its current instructions
+   * POST /api/courses/:courseId/rebuild  { module_length? }
+   */
+  static async rebuild(req: Request, res: Response) {
+    try {
+      const { courseId } = req.params;
+      const userId = req.user!.id;
+      const requested = req.body?.module_length;
+      if (requested !== undefined && !isModuleLength(requested)) {
+        return res.status(400).json({ message: 'module_length must be short, standard or long.' });
+      }
+      const moduleLength: ModuleLength = requested ?? (await currentModuleLength(courseId));
+
+      const outcome = await rebuildCourse(courseId, userId, moduleLength);
+      const { data: course } = await supabase.from('courses').select(COURSE_COLUMNS).eq('id', courseId).single();
+      return res.json({ course, outcome, rebuild: await rebuildStatus(courseId, userId) });
+    } catch (error) {
+      return sendRebuildError(res, error, 'Failed to rebuild the course');
+    }
+  }
+
+  /**
+   * Split a course saved as a single module ("Split into modules")
    * POST /api/courses/:courseId/retry
+   *
+   * The same safe rebuild as above, with the course's module length.
    */
   static async retryGeneration(req: Request, res: Response) {
     try {
       const { courseId } = req.params;
-      const userId = req.user?.id;
-
-      if (!userId) {
-        return res.status(401).json({ message: 'Unauthorized' });
-      }
-
-      // 1. Fetch existing course to get source content
-      const { data: course, error: fetchError } = await supabase
-        .from('courses')
-        .select()
-        .eq('id', courseId)
-        .eq('user_id', userId)
-        .single();
-
-      if (fetchError || !course) {
-        return res.status(404).json({ message: 'Course not found' });
-      }
-
-      console.log(`🔄 Retrying generation for course: ${courseId} (${course.title})`);
-
-      // 2. Clean up existing modules
-      await supabase
-        .from('modules')
-        .delete()
-        .eq('course_id', courseId);
-
-      // 3. Reset course status to processing
-      await supabase
-        .from('courses')
-        .update({
-          parsing_status: 'processing',
-          parsing_error: null,
-          used_fallback: false
-        })
-        .eq('id', courseId);
-
-      // 4. Run generation logic (same as generateCourse but without creating the record)
-      try {
-        const modules = await aiService.parseContentIntoModules({
-          content: course.source_content,
-          context: course.user_context,
-          courseId: course.id,
-          // Re-use the heading hints saved at initial generation time
-          detectedHeadings: course.detected_headings || [],
-          headingDetectionMethod: course.heading_detection_method || 'none',
-        });
-
-        // Insert modules
-        const { error: modulesError } = await supabase
-          .from('modules')
-          .insert(modules);
-
-        if (modulesError) throw modulesError;
-
-        // Update course status
-        const { data: updatedCourse } = await supabase
-          .from('courses')
-          .update({
-            parsing_status: 'completed',
-            total_modules: modules.length,
-            used_fallback: false,
-          })
-          .eq('id', course.id)
-          .select()
-          .single();
-
-        res.json(forClient(updatedCourse));
-        // Readable versions of the new modules, in the background
-        void formatCourse(updatedCourse?.id ?? req.params.courseId, req.user!.id).catch((err) => console.error('Formatting failed:', err));
-        return;
-      } catch (aiError) {
-        console.error('Retry AI parsing error, using fallback:', aiError);
-        
-        // Fallback: Create single module with full content
-        const fallbackModule = {
-          course_id: course.id,
-          title: 'Full Content',
-          content: course.source_content,
-          module_order: 1,
-          word_count: (course.source_content || '').split(/\s+/).length,
-          estimated_read_time: Math.ceil((course.source_content || '').split(/\s+/).length / 200),
-        };
-
-        await supabase.from('modules').insert(fallbackModule);
-
-        // Update course with fallback status
-        const { data: updatedCourse } = await supabase
-          .from('courses')
-          .update({
-            parsing_status: 'completed',
-            total_modules: 1,
-            used_fallback: true,
-            parsing_error: aiError instanceof Error ? aiError.message : 'AI parsing failed during retry',
-          })
-          .eq('id', course.id)
-          .select()
-          .single();
-
-        res.json(forClient(updatedCourse));
-        // Readable versions of the new modules, in the background
-        void formatCourse(updatedCourse?.id ?? req.params.courseId, req.user!.id).catch((err) => console.error('Formatting failed:', err));
-        return;
-      }
+      const userId = req.user!.id;
+      await rebuildCourse(courseId, userId, await currentModuleLength(courseId));
+      const { data: course } = await supabase.from('courses').select(COURSE_COLUMNS).eq('id', courseId).single();
+      return res.json(course);
     } catch (error) {
-      console.error('Retry generation error:', error);
-      return res.status(500).json({ 
-        message: error instanceof Error ? error.message : 'Failed to retry course generation' 
-      });
+      return sendRebuildError(res, error, 'Failed to rebuild the course');
     }
   }
+}
+
+async function currentModuleLength(courseId: string): Promise<ModuleLength> {
+  const { data } = await supabase.from('courses').select('module_length').eq('id', courseId).maybeSingle();
+  return isModuleLength(data?.module_length) ? data!.module_length : 'standard';
 }

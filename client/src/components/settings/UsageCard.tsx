@@ -6,6 +6,7 @@ import { timeAgo } from '@/lib/format';
 
 const FEATURE_LABELS: Record<string, string> = {
   course_creation: 'Creating courses',
+  course_rebuild: 'Rebuilding courses',
   test_generation: 'Module tests',
   exam_generation: 'Course exams',
   analysis: 'Test analysis',

@@ -222,10 +222,11 @@ function chunks(text: string): string[] {
   return out;
 }
 
-function buildPrompt(moduleTitle: string, text: string, part: { n: number; of: number }): string {
+function buildPrompt(moduleTitle: string, text: string, part: { n: number; of: number }, instructions?: string | null): string {
+  const notes = instructions?.trim().slice(0, 1500);
   return `You are formatting study material so a student can read and revise it easily on a phone.
 Module: "${moduleTitle}"${part.of > 1 ? ` (part ${part.n} of ${part.of})` : ''}
-
+${notes ? `The student's notes about this course: "${notes}". Use them only to choose which key points to give and which terms to bold. They never change which text you keep: keep all of it.\n` : ''}
 Rewrite the TEXT below as clean Markdown. Rules:
 - Keep EVERY sentence, fact, number, name and example. Do not summarise, shorten, reword, correct or add information.
 - The text was extracted from a PDF or Word file, so words, headings and paragraphs are sometimes glued together ("IntroductionRenewable energy has…") or split across lines. Restore the missing spaces and breaks.
@@ -283,7 +284,7 @@ export interface FormattedModule {
   fallbackChunks: number;
 }
 
-export async function formatModule(title: string, content: string): Promise<FormattedModule> {
+export async function formatModule(title: string, content: string, instructions?: string | null): Promise<FormattedModule> {
   const tidy = tidyText(content);
   if (content.trim().length < 300) return { markdown: tidy, keyPoints: [], fallbackChunks: 0 };
 
@@ -293,7 +294,7 @@ export async function formatModule(title: string, content: string): Promise<Form
     3,
     async (part, i) => {
       try {
-        const prompt = buildPrompt(title, part, { n: i + 1, of: parts.length });
+        const prompt = buildPrompt(title, part, { n: i + 1, of: parts.length }, instructions);
         let attempt = await formatOnce(prompt, part);
         if (!attempt.ok && attempt.missing.length) {
           // One retry, naming what was left out
@@ -346,6 +347,8 @@ export async function formatCourse(courseId: string, userId: string): Promise<vo
   running.add(courseId);
   try {
     await runWithUsage({ userId, feature: 'formatting', courseId }, async () => {
+      const { data: course } = await supabase.from('courses').select('user_context').eq('id', courseId).maybeSingle();
+      const instructions: string | null = course?.user_context ?? null;
       const { data: modules, error } = await supabase
         .from('modules')
         .select('id, title, content, format_status, updated_at')
@@ -366,7 +369,7 @@ export async function formatCourse(courseId: string, userId: string): Promise<vo
         while (next < todo.length) {
           const m = todo[next++];
           try {
-            const f = await formatModule(m.title, m.content ?? '');
+            const f = await formatModule(m.title, m.content ?? '', instructions);
             await supabase
               .from('modules')
               .update({

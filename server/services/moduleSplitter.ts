@@ -34,34 +34,59 @@ interface Section {
   content: string;
 }
 
-export const SPLIT_LIMITS = {
-  /** Sections shorter than this (~250 words) are merged into a neighbour —
-   *  too little text to write a meaningful module test from */
-  minChars: 1_500,
-  /** Preferred size when chunking text without headings (~1,300 words) */
-  targetChars: 8_000,
-  /** Sections longer than this are subdivided (keeps per-module test prompts small) */
-  maxChars: 16_000,
+export interface SplitLimits {
+  /** Sections shorter than this are merged into a neighbour */
+  minChars: number;
+  /** Preferred size when chunking text without headings */
+  targetChars: number;
+  /** Sections longer than this are subdivided */
+  maxChars: number;
   /** Upper bound on modules per course */
+  maxModules: number;
+}
+
+export const SPLIT_LIMITS: SplitLimits = {
+  /** ~250 words: too little text to write a meaningful module test from */
+  minChars: 1_500,
+  /** ~1,300 words */
+  targetChars: 8_000,
+  /** Keeps per-module test prompts small */
+  maxChars: 16_000,
   maxModules: 12,
-} as const;
+};
+
+/** Module length a student can choose when rebuilding a course */
+export type ModuleLength = "short" | "standard" | "long";
+
+export const MODULE_LENGTHS: Record<ModuleLength, SplitLimits> = {
+  // ~5 min reads: suits revising on a phone in short sessions
+  short: { minChars: 800, targetChars: 4_000, maxChars: 8_000, maxModules: 24 },
+  standard: SPLIT_LIMITS,
+  // Fewer, longer modules: suits reading a chapter at a time
+  long: { minChars: 3_000, targetChars: 14_000, maxChars: 28_000, maxModules: 8 },
+};
+
+export function isModuleLength(value: unknown): value is ModuleLength {
+  return value === "short" || value === "standard" || value === "long";
+}
 
 export function splitIntoSections(
   content: string,
   headings: HeadingHint[] = [],
-  method: HeadingDetectionMethod = "none"
+  method: HeadingDetectionMethod = "none",
+  limits: SplitLimits = SPLIT_LIMITS
 ): SplitSection[] {
   if (!content.trim()) return [];
 
   let sections =
-    method !== "none" ? splitAtHeadings(content, headings) : null;
+    method !== "none" ? splitAtHeadings(content, headings, limits) : null;
   if (!sections || sections.length < 2) {
-    sections = chunkText(content, SPLIT_LIMITS.targetChars).map((c) => ({ titles: [], content: c }));
+    sections = chunkText(content, limits.targetChars).map((c) => ({ titles: [], content: c }));
   }
 
-  sections = subdivideLarge(sections);
-  sections = mergeSmall(sections);
-  sections = capCount(sections, SPLIT_LIMITS.maxModules);
+  sections = subdivideLarge(sections, limits);
+  sections = mergeSmall(sections, limits);
+  sections = capCount(sections, limits.maxModules);
 
   return sections
     .map((s) => ({ title: combineTitles(s.titles), content: s.content.trim() }))
@@ -78,7 +103,7 @@ function combineTitles(titles: string[]): string | null {
 
 // ── Heading-based split ────────────────────────────────────────────────────
 
-function splitAtHeadings(content: string, headings: HeadingHint[]): Section[] | null {
+function splitAtHeadings(content: string, headings: HeadingHint[], limits: SplitLimits): Section[] | null {
   if (headings.length < 2) return null;
 
   // Boundary level: the shallowest level that yields at least two boundaries.
@@ -108,7 +133,7 @@ function splitAtHeadings(content: string, headings: HeadingHint[]): Section[] | 
 
   const sections: Section[] = [];
   const preamble = content.slice(0, anchors[0].start);
-  if (preamble.trim().length >= SPLIT_LIMITS.minChars) {
+  if (preamble.trim().length >= limits.minChars) {
     sections.push({ titles: [], content: preamble });
   } else {
     anchors[0].start = 0; // fold a short preamble into the first section
@@ -166,14 +191,14 @@ function findBreak(text: string, ideal: number, window: number, min: number): nu
 
 // ── Normalisation passes ───────────────────────────────────────────────────
 
-function subdivideLarge(sections: Section[]): Section[] {
+function subdivideLarge(sections: Section[], limits: SplitLimits): Section[] {
   const out: Section[] = [];
   for (const s of sections) {
-    if (s.content.length <= SPLIT_LIMITS.maxChars) {
+    if (s.content.length <= limits.maxChars) {
       out.push(s);
       continue;
     }
-    const parts = chunkText(s.content, SPLIT_LIMITS.targetChars);
+    const parts = chunkText(s.content, limits.targetChars);
     const base = combineTitles(s.titles);
     parts.forEach((p, i) =>
       out.push({ titles: base ? [`${base} (part ${i + 1})`] : [], content: p })
@@ -182,8 +207,8 @@ function subdivideLarge(sections: Section[]): Section[] {
   return out;
 }
 
-function mergeSmall(sections: Section[]): Section[] {
-  const isSmall = (s: Section) => s.content.trim().length < SPLIT_LIMITS.minChars;
+function mergeSmall(sections: Section[], limits: SplitLimits): Section[] {
+  const isSmall = (s: Section) => s.content.trim().length < limits.minChars;
   const out: Section[] = [];
   for (const s of sections) {
     const prev = out[out.length - 1];
