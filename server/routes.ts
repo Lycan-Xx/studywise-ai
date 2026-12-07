@@ -3,6 +3,7 @@ import TestController from './controllers/TestController.js';
 import { CourseController } from './controllers/CourseController.js';
 import { ModuleTestController } from './controllers/ModuleTestController.js';
 import { ResultsController } from './controllers/ResultsController.js';
+import { IngestController } from './controllers/IngestController.js';
 import { aiService } from './services/AIService.js';
 import { DatabaseService, supabase } from './lib/supabase.js';
 
@@ -53,6 +54,12 @@ router.get('/tests/:testId/result', authMiddleware, ResultsController.getTestRes
 router.get('/tests/:testId/questions', authMiddleware, ResultsController.getTestQuestions);
 router.get('/tests/:testId/answers', authMiddleware, ResultsController.getTestAnswers);
 router.get('/tests/:testId/stats', authMiddleware, ResultsController.getTestStats);
+
+// Scanned / handwritten documents, read page by page (docs/ocr-plan.md)
+router.post('/ingest/jobs', authMiddleware, IngestController.createJob);
+router.get('/ingest/jobs/:jobId', authMiddleware, IngestController.getJob);
+router.put('/ingest/jobs/:jobId/pages/:page', authMiddleware, IngestController.putPage);
+router.post('/ingest/jobs/:jobId/complete', authMiddleware, IngestController.complete);
 
 // User profile routes
 router.get('/user/profile', authMiddleware, async (req, res) => {
