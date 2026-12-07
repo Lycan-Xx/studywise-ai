@@ -163,8 +163,9 @@ export class ApiService {
   /**
    * Retry/Regenerate a failed course
    */
-  static async retryCourseGeneration(courseId: string): Promise<any> {
-    const response = await this.post(`/api/courses/${courseId}/retry`);
+  /** Rebuild a course's modules; `discardScores` confirms its test results may be deleted */
+  static async retryCourseGeneration(courseId: string, discardScores = false): Promise<any> {
+    const response = await this.post(`/api/courses/${courseId}/retry`, { discard_scores: discardScores });
     if (!response.ok) await this.throwResponseError(response, 'Failed to rebuild the course');
     return response.json();
   }
@@ -183,9 +184,9 @@ export class ApiService {
     return response.json();
   }
 
-  /** Rebuild a course's modules with its current instructions */
+  /** Rebuild a course's modules with its current instructions. Deletes its test results (the student confirmed). */
   static async rebuildCourse(courseId: string, moduleLength: 'short' | 'standard' | 'long'): Promise<any> {
-    const response = await this.post(`/api/courses/${courseId}/rebuild`, { module_length: moduleLength });
+    const response = await this.post(`/api/courses/${courseId}/rebuild`, { module_length: moduleLength, discard_scores: true });
     if (!response.ok) await this.throwResponseError(response, 'Could not rebuild the course');
     return response.json();
   }

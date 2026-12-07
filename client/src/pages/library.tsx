@@ -18,7 +18,6 @@ import { CourseCard, CourseCardSkeleton } from '@/components/course/CourseCard';
 import { useCoursesWithProgress, type CourseWithProgress } from '@/hooks/use-courses-with-progress';
 import { useToast } from '@/hooks/use-toast';
 import { ApiService } from '@/services/apiService';
-import { refreshCourse } from '@/lib/queries';
 
 /** Show the search box once there are enough courses for it to help. */
 const SEARCH_THRESHOLD = 6;
@@ -55,19 +54,9 @@ export default function Library() {
     }
   };
 
-  const regenerate = async (course: CourseWithProgress) => {
-    setBusyId(course.id);
-    try {
-      await ApiService.retryCourseGeneration(course.id);
-      refreshCourse(course.id);
-      await reload();
-      toast({ title: 'Modules rebuilt', description: course.title });
-    } catch {
-      toast({ title: 'Could not rebuild modules', description: 'Please try again in a minute.', variant: 'destructive' });
-    } finally {
-      setBusyId(null);
-    }
-  };
+  // Rebuilding deletes a course's test scores: it happens in the course's
+  // settings, which warn about that first
+  const regenerate = (course: CourseWithProgress) => setLocation(`/courses/${course.id}?settings=open`);
 
   return (
     <div className="mx-auto max-w-5xl">

@@ -90,11 +90,10 @@ export default function CourseView() {
     setSettingsOpen(true);
   };
 
-  // Stay on the module the student was reading, in its rebuilt form
-  const afterRebuild = (outcome: RebuildOutcome) => {
+  // The old modules are gone: start at the first new one
+  const afterRebuild = (_outcome: RebuildOutcome) => {
     setSettingsOpen(false);
-    const next = current ? outcome.moves[current.id] : undefined;
-    setLocation(next ? `/courses/${courseId}?module=${next}` : `/courses/${courseId}`, { replace: true });
+    setLocation(`/courses/${courseId}`, { replace: true });
   };
 
   const takeExam = () => {
@@ -108,10 +107,23 @@ export default function CourseView() {
       await retryCourse(courseId);
       setLocation(`/courses/${courseId}`, { replace: true }); // old module ids no longer exist
       toast({ title: 'Modules rebuilt' });
-    } catch {
-      toast({ title: 'Could not rebuild modules', description: 'Please try again in a minute.', variant: 'destructive' });
+    } catch (err) {
+      toast({
+        title: 'Could not rebuild modules',
+        description: err instanceof Error ? err.message : 'Please try again in a minute.',
+        variant: 'destructive',
+      });
     }
   };
+
+  // The library's "Split into modules" opens the settings here (?settings=open),
+  // where the rebuild and its warning live
+  const settingsRequested = new URLSearchParams(search).get('settings') === 'open';
+  useEffect(() => {
+    if (!settingsRequested || !courseReady) return;
+    setSettingsOpen(true);
+    setLocation(`/courses/${courseId}`, { replace: true });
+  }, [settingsRequested, courseReady]);
 
   if (loadFailed) {
     return (
@@ -195,7 +207,7 @@ export default function CourseView() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={rebuildModules}
+                onClick={openSettings}
                 disabled={isGenerating}
                 className="flex-shrink-0 gap-2 border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
               >
