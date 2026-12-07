@@ -1,20 +1,26 @@
 import { Check, Loader2 } from 'lucide-react';
 import type { GenerationStage } from '@/stores/useCourseStore';
+import type { IngestProgress } from '@/services/ingestService';
 
 interface GenerationLoadingOverlayProps {
   isOpen: boolean;
   stage: GenerationStage | null;
   fileName?: string;
+  /** Set while (or after) scanned pages are being read */
+  ocrProgress?: IngestProgress | null;
 }
 
-const STEPS: { id: GenerationStage; label: string }[] = [
-  { id: 'reading', label: 'Reading your file' },
-  { id: 'organizing', label: 'Organising it into modules' },
-];
+const READING = { id: 'reading' as const, label: 'Reading your file' };
+const OCR = { id: 'ocr' as const, label: 'Reading scanned pages' };
+const ORGANIZING = { id: 'organizing' as const, label: 'Organising it into modules' };
 
-export function GenerationLoadingOverlay({ isOpen, stage, fileName }: GenerationLoadingOverlayProps) {
+export function GenerationLoadingOverlay({ isOpen, stage, fileName, ocrProgress }: GenerationLoadingOverlayProps) {
   if (!isOpen) return null;
+  const hasOcr = stage === 'ocr' || !!ocrProgress;
+  const STEPS: { id: GenerationStage; label: string }[] = hasOcr ? [READING, OCR, ORGANIZING] : [READING, ORGANIZING];
   const current = STEPS.findIndex((s) => s.id === stage);
+  const ocrFinished = ocrProgress ? Math.min(ocrProgress.ocrDone + ocrProgress.failed, ocrProgress.ocrTotal) : 0;
+  const ocrPercent = ocrProgress && ocrProgress.ocrTotal > 0 ? Math.round((ocrFinished / ocrProgress.ocrTotal) * 100) : 0;
 
   return (
     <div
@@ -60,6 +66,11 @@ export function GenerationLoadingOverlay({ isOpen, stage, fileName }: Generation
                   }`}
                 >
                   {step.label}
+                  {step.id === 'ocr' && ocrProgress && (
+                    <span className="ml-1 text-studywise-gray-500">
+                      · {ocrFinished} of {ocrProgress.ocrTotal}
+                    </span>
+                  )}
                   {done && <span className="sr-only"> (done)</span>}
                 </span>
               </li>
@@ -67,8 +78,32 @@ export function GenerationLoadingOverlay({ isOpen, stage, fileName }: Generation
           })}
         </ol>
 
+        {stage === 'ocr' && ocrProgress && (
+          <div className="mt-5">
+            <div
+              className="h-1.5 w-full overflow-hidden rounded-full bg-studywise-gray-100"
+              role="progressbar"
+              aria-valuenow={ocrPercent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Scanned pages read"
+            >
+              <div className="h-full rounded-full bg-primary transition-all duration-500" style={{ width: `${ocrPercent}%` }} />
+            </div>
+            {(ocrProgress.total > ocrProgress.ocrTotal || ocrProgress.failed > 0) && (
+              <p className="mt-2 text-xs text-studywise-gray-500">
+                {ocrProgress.total > ocrProgress.ocrTotal &&
+                  `${ocrProgress.total - ocrProgress.ocrTotal} typed page${ocrProgress.total - ocrProgress.ocrTotal === 1 ? '' : 's'} read instantly. `}
+                {ocrProgress.failed > 0 && `${ocrProgress.failed} page${ocrProgress.failed === 1 ? '' : 's'} couldn't be read.`}
+              </p>
+            )}
+          </div>
+        )}
+
         <p className="mt-6 text-xs text-studywise-gray-500">
-          Long documents can take up to a minute. Keep this tab open.
+          {hasOcr
+            ? 'Scanned pages take a few seconds each. Keep this tab open. If it closes, upload the same file again to continue where it stopped.'
+            : 'Long documents can take up to a minute. Keep this tab open.'}
         </p>
       </div>
     </div>

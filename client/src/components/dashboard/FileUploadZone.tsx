@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
-import { FileText, Upload, X } from 'lucide-react';
+import { FileText, Image as ImageIcon, Upload, X } from 'lucide-react';
+import { isImageFile } from '@/utils/pageExtractor';
 import { Button } from '@/components/ui/button';
 
-const ACCEPTED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md'];
+const ACCEPTED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md', '.jpg', '.jpeg', '.png', '.webp'];
 const MAX_BYTES = 20 * 1024 * 1024; // 20 MB
 
 interface FileUploadZoneProps {
@@ -20,7 +21,7 @@ function validate(file: File): string | null {
     return 'Old Word (.doc) files aren\'t supported. Save it as .docx or PDF and try again.';
   }
   if (!ACCEPTED_EXTENSIONS.some((ext) => name.endsWith(ext))) {
-    return 'That file type isn\'t supported. Use a PDF, DOCX, TXT or Markdown file.';
+    return 'That file type isn\'t supported. Use a PDF, DOCX, TXT or Markdown file, or a photo (JPG, PNG).';
   }
   if (file.size > MAX_BYTES) {
     return 'That file is over 20 MB. Try splitting it into smaller documents.';
@@ -77,7 +78,11 @@ export function FileUploadZone({ file, onFileSelect, onClear, onInvalidFile, onP
       <div className="flex items-center gap-3 rounded-xl border border-studywise-gray-200 bg-white p-4">
         {hiddenInput}
         <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary/10">
-          <FileText className="h-5 w-5 text-primary" aria-hidden="true" />
+          {isImageFile(file) ? (
+            <ImageIcon className="h-5 w-5 text-primary" aria-hidden="true" />
+          ) : (
+            <FileText className="h-5 w-5 text-primary" aria-hidden="true" />
+          )}
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium text-studywise-gray-900">{file.name}</p>
@@ -128,7 +133,8 @@ export function FileUploadZone({ file, onFileSelect, onClear, onInvalidFile, onP
         <p className="font-medium text-studywise-gray-900">
           Drop your notes here, or <span className="text-primary underline underline-offset-2">browse</span>
         </p>
-        <p className="mt-1 text-sm text-studywise-gray-500">PDF, DOCX, TXT or Markdown · up to 20 MB</p>
+        <p className="mt-1 text-sm text-studywise-gray-500">PDF, DOCX, TXT, Markdown or a photo · up to 20 MB</p>
+        <p className="mt-0.5 text-xs text-studywise-gray-400">Scanned handouts and handwritten notes work too (up to 50 pages)</p>
       </div>
     </label>
   );

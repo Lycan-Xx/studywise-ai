@@ -10,6 +10,10 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useCourseStore } from '@/stores/useCourseStore';
 import { useCoursesWithProgress } from '@/hooks/use-courses-with-progress';
 import { DocumentProcessor } from '@/utils/documentProcessor';
+import { prepareDocument, joinTextPages, isImageFile } from '@/utils/pageExtractor';
+import { MAX_SCANNED_PAGES } from '@/services/ingestService';
+import { Checkbox } from '@/components/ui/checkbox';
+import { useToast } from '@/hooks/use-toast';
 
 const MAX_CONTEXT = 500;
 const PREVIEW_CHARS = 5000;
@@ -24,12 +28,17 @@ function greeting(): string {
 export default function Dashboard() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
-  const { generateCourse, isGenerating, generationStage, generationError, setGenerationError } = useCourseStore();
+  const {
+    generateCourse, isGenerating, generationStage, generationError, setGenerationError,
+    ocrProgress, clearGenerationNotice,
+  } = useCourseStore();
+  const { toast } = useToast();
   const { courses, loading: coursesLoading, error: coursesError, reload } = useCoursesWithProgress();
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [context, setContext] = useState('');
   const [showContext, setShowContext] = useState(false);
+  const [handwritten, setHandwritten] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ open: boolean; loading: boolean; text: string }>({
     open: false,
@@ -40,8 +49,12 @@ export default function Dashboard() {
   const firstName = (user?.user_metadata?.full_name || user?.user_metadata?.name || '').split(' ')[0];
   const shownError = error || generationError;
 
+  const isPaged = (file: File | null) =>
+    !!file && (isImageFile(file) || file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
+
   const handleFileSelect = (file: File) => {
     setSelectedFile(file);
+    setHandwritten(false);
     setError(null);
     setGenerationError(null);
   };
@@ -50,9 +63,30 @@ export default function Dashboard() {
     if (!selectedFile) return;
     setPreview({ open: true, loading: true, text: '' });
     try {
-      // Same extraction the course generator uses, so the preview shows exactly what will be sent
-      const { text } = await DocumentProcessor.processFile(selectedFile);
-      setPreview({ open: true, loading: false, text });
+      if (isPaged(selectedFile)) {
+        // Free preview: text-layer pages only; scanned pages are read (by AI) when the course is created
+        const doc = await prepareDocument([selectedFile]);
+        try {
+          const text = joinTextPages(doc);
+          const scanned = doc.imagePages.length;
+          let note = '';
+          if (scanned) {
+            note = scanned === doc.totalPages
+              ? `This is a scanned document (${doc.totalPages} page${doc.totalPages === 1 ? '' : 's'}). Its text will be read by AI when you create the course.`
+              : `${scanned} of ${doc.totalPages} pages are scanned. Their text will be read by AI when you create the course; the typed pages are shown below.`;
+            if (doc.totalPages > MAX_SCANNED_PAGES) {
+              note += ` Scanned documents can have at most ${MAX_SCANNED_PAGES} pages for now, so split this one into parts first.`;
+            }
+          }
+          setPreview({ open: true, loading: false, text: [note, text].filter(Boolean).join('\n\n') });
+        } finally {
+          doc.close();
+        }
+      } else {
+        // Same extraction the course generator uses, so the preview shows exactly what will be sent
+        const { text } = await DocumentProcessor.processFile(selectedFile);
+        setPreview({ open: true, loading: false, text });
+      }
     } catch (err) {
       setPreview({ open: false, loading: false, text: '' });
       setError(err instanceof Error ? err.message : 'Could not read this file.');
@@ -63,7 +97,12 @@ export default function Dashboard() {
     if (!selectedFile) return;
     setError(null);
     try {
-      const course = await generateCourse(selectedFile, context.trim() || undefined);
+      const course = await generateCourse(selectedFile, context.trim() || undefined, { handwritten });
+      const notice = useCourseStore.getState().generationNotice;
+      if (notice) {
+        toast({ title: 'Course created, with a note', description: notice });
+        clearGenerationNotice();
+      }
       setLocation(`/courses/${course.id}`);
     } catch {
       // generationError from the store is shown below
@@ -91,6 +130,23 @@ export default function Dashboard() {
           onPreview={handlePreview}
           disabled={isGenerating}
         />
+
+        {isPaged(selectedFile) && (
+          <label className="flex items-start gap-3 rounded-xl border border-studywise-gray-200 bg-white px-4 py-3 text-sm">
+            <Checkbox
+              checked={handwritten}
+              onCheckedChange={(checked) => setHandwritten(checked === true)}
+              disabled={isGenerating}
+              className="mt-0.5"
+            />
+            <span>
+              <span className="font-medium text-studywise-gray-900">These are handwritten notes</span>
+              <span className="block text-studywise-gray-500">
+                Reads handwriting more carefully. Typed or scanned handouts don't need this.
+              </span>
+            </span>
+          </label>
+        )}
 
         {showContext ? (
           <div className="rounded-xl border border-studywise-gray-200 bg-white p-4">
@@ -211,7 +267,12 @@ export default function Dashboard() {
         )}
       </section>
 
-      <GenerationLoadingOverlay isOpen={isGenerating} stage={generationStage} fileName={selectedFile?.name} />
+      <GenerationLoadingOverlay
+        isOpen={isGenerating}
+        stage={generationStage}
+        ocrProgress={ocrProgress}
+        fileName={selectedFile?.name}
+      />
 
       <Dialog open={preview.open} onOpenChange={(open) => setPreview((p) => ({ ...p, open }))}>
         <DialogContent className="max-w-2xl">

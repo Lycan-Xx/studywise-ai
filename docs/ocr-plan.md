@@ -12,7 +12,7 @@ accurate enough that the generated questions are right.
 |---|-------|--------|--------|
 | 1 | **Benchmark** candidate OCR models on real Nigerian handouts | `benchmark/results/<run>/report.md` | tooling ready |
 | 2 | **Decide** which model(s) to use for typed scans and handwriting | `OCR_MODELS` setting + note below | waiting on 1 |
-| 3 | **Page pipeline**: per-page extraction, OCR only where needed, progress, retries, resumable, 50-page cap | `ingest_jobs` / `ingest_pages`, `/api/ingest/*`, client page extractor | built (model-agnostic) |
+| 3 | **Page pipeline**: per-page extraction, OCR only where needed, progress, retries, resumable, 50-page cap | `ingest_jobs` / `ingest_pages` (migration `20261207130000`), `/api/ingest/*`, `pageExtractor.ts`, `ingestService.ts` | built (model-agnostic); needs an end-to-end test against Supabase |
 | 4 | **Review screen**: page image beside its text, uncertain words highlighted, editable before the course is created | `/ingest/:jobId/review` | designed (below) |
 | 5 | Tune: prompt per content type, image pre-processing, per-user daily page allowance | — | after 2 |
 
@@ -99,7 +99,7 @@ Result: _fill in after the run_.
  POST /api/ingest/jobs {filename, pages}  ─▶ create job          ─▶ ingest_jobs
  for each page (3 at a time):
    text layer ≥ 40 chars? ── yes ─▶ PUT page {text}     ─▶ save           ─▶ ingest_pages
-                          └─ no ──▶ render JPEG (≤1600px, greyscale)
+                          └─ no ──▶ render JPEG (≤1600px long side)
                                     PUT page {image}    ─▶ OCR (model chain) ─▶ ingest_pages
    failed? retry ×2 with back-off; still failing → page marked failed
  progress bar: "Reading page 14 of 40 · 3 pages need OCR"
@@ -122,9 +122,24 @@ Design choices:
   the whole image budget spent on one page.
 - **Images are never stored**, only the extracted text. The review screen
   re-renders pages from the file in the browser.
+- **Colour is kept** (no greyscale): students use red/blue ink for headings
+  and corrections, and the size saving on JPEG is small.
 - **Limits** (env, server-enforced, client mirrors them):
-  `INGEST_MAX_PAGES=50`, `INGEST_MAX_IMAGE_BYTES=4MB` per page. The system has
-  no other size assumptions, so raising the cap is a config change.
+  `INGEST_MAX_PAGES=50`, `INGEST_MAX_IMAGE_BYTES=4MB` per page. The cap applies
+  to documents that need OCR (scanned PDFs, photos); a PDF whose pages all have
+  a text layer never reaches the server pipeline and has no page cap. The
+  system has no other size assumptions, so raising the cap is a config change
+  (`INGEST_MAX_PAGES` on the server, `MAX_SCANNED_PAGES` in
+  `client/src/services/ingestService.ts`).
+- **Upload formats:** PDF (typed, scanned or mixed) and single photos
+  (JPG/PNG/WebP). The pipeline already accepts several photos as one document;
+  only the upload UI for picking several photos is missing.
+- **"These are handwritten notes"** checkbox on the dashboard selects the
+  `OCR_MODELS_HANDWRITTEN` chain and the handwriting variant of the prompt.
+- **Unreadable pages don't block the course:** a page that still fails after
+  3 attempts is left out, and the student gets a note listing the pages.
+  `[?word]` keeps the guess and `[illegible]` becomes `…` in the course text;
+  the raw text with markers stays in `ingest_pages` for the review screen.
 - **OCR prompt** asks for Markdown (`#` headings, lists, tables), verbatim text
   (no summarising or "fixing" the content), `[?word]` for a best guess and
   `[illegible]` for unreadable parts. Headings in the OCR text feed the module
