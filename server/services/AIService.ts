@@ -84,7 +84,8 @@ interface AIProvider {
 //
 // PAID (your account — lowest cost per token):
 //  DeepSeek via OpenRouter (openrouter.ai — billed to your credits)
-//    deepseek/deepseek-v4.1-flash  1.05M context  $0.0441/M in  $0.675/M out  PRIORITY ✅
+//    deepseek/deepseek-v4-flash  1M context  ~$0.05/M in  ~$0.09-0.14/M out  PRIORITY ✅
+//    (prices vary by snapshot/provider — requests ask OpenRouter for the cheapest provider)
 //    NOTE: no :free suffix on paid entries — :free forces the capped free tier.
 //  DeepSeek direct (api.deepseek.com — OpenAI-compatible)
 //    deepseek-v4-flash     1 M context  $0.14/M in  $0.28/M out  YOUR KEY ✅
@@ -95,6 +96,16 @@ interface AIProvider {
 // Upper bound on generated tokens per request. Must fit the largest valid
 // response (e.g. 20 questions with explanations + source quotes).
 const MAX_OUTPUT_TOKENS = 8192;
+
+// Extra request fields for paid OpenRouter models. Every prompt in this service
+// asks for a single JSON object, so JSON mode is safe to force on.
+const PAID_OPENROUTER_OPTIONS = {
+  response_format: { type: "json_object" },
+  // Hidden reasoning tokens are billed as output and add nothing to this task.
+  reasoning: { enabled: false },
+  // The same model is listed by many providers at very different prices.
+  provider: { sort: "price" },
+};
 
 class MultiProviderAIService {
   private providers: Map<string, AIProvider> = new Map();
@@ -118,7 +129,7 @@ class MultiProviderAIService {
 
       // Gemini 2.5 Flash — 1M context, 1,500 RPD free.
       // Role: dedicated IMAGE OCR provider (see extractTextFromImage) + text fallback.
-      // Text priority is intentionally 2 — DeepSeek V4.1 Flash (OpenRouter paid) is priority 1.
+      // Text priority is intentionally 2 — DeepSeek V4 Flash (OpenRouter paid) is priority 1.
       this.providers.set("gemini-2.5-flash", {
         name: "Gemini 2.5 Flash (Google AI Studio)",
         available: true,
@@ -233,7 +244,7 @@ class MultiProviderAIService {
         lastReset: Date.now(),
         maxRequests: 60,
         resetInterval: 60 * 1000,
-        priority: 2,                // text fallback behind OpenRouter DeepSeek V4.1 (priority 1)
+        priority: 2,                // text fallback behind OpenRouter DeepSeek V4 Flash (priority 1)
         costPerToken: 0.00014,   // ≈ $0.14/M input tokens (see directory note for full pricing)
         maxTokens: 1_000_000,
       });
@@ -248,21 +259,22 @@ class MultiProviderAIService {
     // NOTE (security): server-side key only — VITE_* vars leak into the client bundle.
     const openrouterKey = process.env.OPENROUTER_API_KEY;
     if (openrouterKey && openrouterKey !== "your_openrouter_api_key") {
-      // ── PRIORITY TEXT PROVIDER: DeepSeek V4.1 Flash (OpenRouter paid) ──
-      // $0.0441/M input, $0.675/M output, 1.05M context (checked Oct 2026).
-      // Cheapest current-gen model on OpenRouter that reliably holds strict JSON
-      // schemas for course + test generation and grading. First choice for all
-      // text generation; Gemini stays as fallback + dedicated OCR path.
-      this.providers.set("or-deepseek-v41-flash", {
-        name: "DeepSeek V4.1 Flash (OpenRouter Paid)",
+      // ── PRIORITY TEXT PROVIDER: DeepSeek V4 Flash (OpenRouter paid) ──
+      // ~$0.05/M input, ~$0.09-0.14/M output, 1M context (checked Dec 2026).
+      // Writing questions from supplied text doesn't need a frontier model; V4 Flash
+      // holds strict JSON well and costs well under $0.001 per 10-question test.
+      // V4.1 Flash was dropped: it targets coding/agent work and lists up to ~10x
+      // the output price on some snapshots.
+      this.providers.set("or-deepseek-v4-flash", {
+        name: "DeepSeek V4 Flash (OpenRouter Paid)",
         available: true,
         requestCount: 0,
         lastReset: Date.now(),
         maxRequests: 60,        // paid tier is credit-limited, not RPD-capped
         resetInterval: 60 * 1000,
         priority: 1,            // first choice for all text generation
-        costPerToken: 0.675 / 1_000_000, // $/token, output-weighted (generation is output-heavy)
-        maxTokens: 1_048_576,   // 1.05M context — full docs in a single call
+        costPerToken: 0.14 / 1_000_000, // $/token, output-weighted (generation is output-heavy)
+        maxTokens: 1_000_000,   // 1M context — full docs in a single call
       });
 
       // Llama 4 Scout — 10M context, ideal for very long documents (15-20 pages = ~30K-50K tokens)
@@ -330,29 +342,9 @@ class MultiProviderAIService {
         maxTokens: 128_000,
       });
 
-      console.log("✅ OpenRouter initialized: DeepSeek V4.1 Flash (paid, priority) + 5 free models (Llama 4 Scout 10M + DeepSeek R1 + Qwen3 235B + GPT-OSS 120B + Llama 3.3 70B)");
+      console.log("✅ OpenRouter initialized: DeepSeek V4 Flash (paid, priority) + 5 free models (Llama 4 Scout 10M + DeepSeek R1 + Qwen3 235B + GPT-OSS 120B + Llama 3.3 70B)");
     } else {
       console.log("ℹ️ OPENROUTER_API_KEY not set — OpenRouter free models disabled");
-    }
-
-    // ── 6. Anthropic Claude (your paid key — premium frontier model) ─────────
-    // NOTE (security): server-side key only — VITE_* vars leak into the client bundle.
-    const anthropicKey = process.env.ANTHROPIC_API_KEY;
-    if (anthropicKey && anthropicKey !== "your_anthropic_api_key") {
-      this.providers.set("claude-3-opus", {
-        name: "Claude 3 Opus (Anthropic Paid)",
-        available: true,
-        requestCount: 0,
-        lastReset: Date.now(),
-        maxRequests: 50,      // Anthropic default RPM
-        resetInterval: 60 * 1000,
-        priority: 1,          // High priority paid model
-        costPerToken: 0.015 / 1000, // $15 / 1M tokens ($0.015/1K tokens)
-        maxTokens: 200_000,   // Claude 3 Opus context window
-      });
-      console.log("✅ Claude 3 Opus initialized (200K context, paid key)");
-    } else {
-      console.log("ℹ️ ANTHROPIC_API_KEY not set — Anthropic Claude disabled");
     }
 
     // ── 7. Mock AI fallback (always available, zero quality — last resort) ───
@@ -649,7 +641,7 @@ class MultiProviderAIService {
 
     // :free suffix = free-tier routing. Paid entries (no suffix) bill your credits.
     const modelMap: Record<string, string> = {
-      "or-deepseek-v41-flash": "deepseek/deepseek-v4.1-flash", // paid — priority text provider
+      "or-deepseek-v4-flash": "deepseek/deepseek-v4-flash", // paid — priority text provider
       "or-llama-4-scout": "meta-llama/llama-4-scout:free",
       "or-deepseek-r1": "deepseek/deepseek-r1:free",
       "or-qwen3-235b": "qwen/qwen3-235b-a22b:free",
@@ -658,6 +650,7 @@ class MultiProviderAIService {
     };
     const model = modelMap[providerId];
     if (!model) throw new Error(`Unknown OpenRouter provider: ${providerId}`);
+    const isPaid = !model.endsWith(":free");
 
     const siteUrl = process.env.SITE_URL || process.env.VITE_SITE_URL || "http://localhost:3000";
     const appName = process.env.APP_NAME || process.env.VITE_APP_NAME || "StudyWise AI";
@@ -671,58 +664,9 @@ class MultiProviderAIService {
         "HTTP-Referer": siteUrl,
         "X-Title": appName,
       },
-      60_000  // OpenRouter free tier can be slower — 60 s timeout
+      60_000,  // OpenRouter free tier can be slower — 60 s timeout
+      isPaid ? PAID_OPENROUTER_OPTIONS : {}
     );
-  }
-
-  private async makeAnthropicRequest(providerId: string, prompt: string): Promise<string> {
-    const anthropicKey = process.env.ANTHROPIC_API_KEY;
-    if (!anthropicKey) throw new Error("Anthropic API key not configured");
-
-    const modelMap: Record<string, string> = {
-      "claude-3-opus": "claude-3-opus-20240229",
-      "claude-3-5-sonnet": "claude-3-5-sonnet-20241022",
-    };
-    const model = modelMap[providerId] ?? "claude-3-opus-20240229";
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 60_000); // 60s timeout
-
-    try {
-      const response = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": anthropicKey,
-          "anthropic-version": "2023-06-01",
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: "user", content: prompt }],
-          max_tokens: 4000,
-          temperature: 0.3,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        const err = await response.text().catch(() => response.statusText);
-        throw new Error(`Anthropic API error ${response.status}: ${err}`);
-      }
-
-      const data = await response.json();
-      const text = data?.content?.[0]?.text;
-      if (!text) throw new Error("Invalid response format from Anthropic API");
-
-      clearTimeout(timeoutId);
-      return text;
-    } catch (error) {
-      clearTimeout(timeoutId);
-      if (error instanceof Error && error.name === "AbortError") {
-        throw new Error("Request timeout: Anthropic API did not respond within 60s");
-      }
-      throw error;
-    }
   }
 
   private async makeMockRequest(_model: string, prompt: string): Promise<string> {
@@ -777,8 +721,6 @@ class MultiProviderAIService {
         response = await this.makeDeepSeekRequest(providerId, prompt);
       } else if (providerId.startsWith("or-")) {
         response = await this.makeOpenRouterRequest(providerId, prompt);
-      } else if (providerId.startsWith("claude-")) {
-        response = await this.makeAnthropicRequest(providerId, prompt);
       } else if (providerId === "mock-ai") {
         response = await this.makeMockRequest(providerId, prompt);
       } else {
@@ -1320,15 +1262,19 @@ RULES:
 2. ${useHeadings ? `Use the ${moduleCount} headings listed above as module boundaries` : 'Identify natural topic divisions (3–8 modules)'}
 3. Module titles must match the heading text exactly (if headings were provided)
 4. Do NOT rewrite, shorten, or paraphrase any content
-5. Return a JSON array ONLY — no preamble, no markdown fences:
-[
-  { "title": "Exact Heading Text", "content": "Full verbatim text for this module...", "order": 1 },
-  ...
-]`;
+5. Return a JSON object ONLY — no preamble, no markdown fences:
+{
+  "modules": [
+    { "title": "Exact Heading Text", "content": "Full verbatim text for this module...", "order": 1 },
+    ...
+  ]
+}`;
 
     try {
       const response = await this.executeWithFailover(prompt);
-      const parsed = this.parseAIResponse(response);
+      const raw = this.parseAIResponse(response);
+      // Accept { modules: [...] } (requested) or a bare array (older prompt / some models)
+      const parsed = Array.isArray(raw) ? raw : raw?.modules;
 
       if (!Array.isArray(parsed) || parsed.length === 0) {
         throw new Error("Invalid module structure returned");
