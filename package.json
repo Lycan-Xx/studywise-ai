@@ -7,6 +7,8 @@
     "dev:client": "vite dev --config config/vite.config.ts",
     "dev:server": "tsx server/index.ts",
     "start": "tsx server/index.ts",
+    "start:prod": "tsx server/index.ts",
+    "build:server": "node -e \"console.log('Server: nothing to compile, it runs from TypeScript with tsx (npm start).')\"",
     "build": "npm run build:client",
     "build:client": "vite build --config config/vite.config.ts",
     "build:dev": "vite build --mode development --config config/vite.config.ts",
