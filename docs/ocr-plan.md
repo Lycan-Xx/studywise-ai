@@ -16,6 +16,73 @@ accurate enough that the generated questions are right.
 | 4 | **Review screen**: page image beside its text, uncertain words highlighted, editable before the course is created | `/ingest/:jobId/review` | designed (below) |
 | 5 | Tune: prompt per content type, image pre-processing, per-user daily page allowance | — | after 2 |
 
+
+## Status and handoff (7 Dec 2026)
+
+Branch `feat/ocr-benchmark` (from `main`), pushed; no PR yet.
+
+**Target of this branch:** finish phases 1–2. Choose the OCR model for each
+kind of page plus a paid fallback, set them in the app, and record the result
+in section 2 below. Then open a PR to `main`.
+
+### Done
+
+- Benchmark tooling (`scripts/ocr-benchmark/run.mts`): 10 current candidates,
+  photos and PDFs taken as they are and prepared exactly as the app sends them,
+  `--draft-truth` to draft the correct text, free-tier rate limits retried,
+  billed and list cost, worst-page error rate, and an automatic pick per
+  category plus a paid fallback (decision rule in section 2).
+- Smoke test on 4 synthetic pages: 9 of 10 candidates read them perfectly
+  (too easy to separate the models); Gemini 3.8 Flash returned "quota
+  exceeded" on our key.
+- OCR fixes found by the smoke test, in `server/services/ocr/OcrService.ts`:
+  Gemini 3+ thinking setting, GPT-5 reasoning fallback, formulae as plain text
+  (the reader doesn't render LaTeX). These help the app now, independently of
+  which model is chosen.
+- `server/lib/pricing.ts` prices newer Gemini models; `AI_USAGE_LOG=off` keeps
+  benchmark calls out of the usage log.
+
+### Next steps
+
+1. **Owner:** put ~20 real pages in `benchmark/samples/<category>/` (table in
+   section 1). Photos or PDFs, as they are.
+2. Draft the correct text:
+   `npx tsx scripts/ocr-benchmark/run.mts --draft-truth openrouter:anthropic/claude-haiku-5.5`
+3. **Owner:** correct each `<page>.draft.txt` against its page and rename it to
+   `<page>.txt`. (Claude Haiku is also a candidate, so its own score is
+   slightly flattered; check its drafts carefully.)
+4. Run the benchmark: `npx tsx scripts/ocr-benchmark/run.mts`. Read
+   `benchmark/results/<run>/report.md` and spot-check outputs against
+   `pages/` for the top models, especially on messy handwriting.
+5. Apply the picks:
+   - `DEFAULT_OCR_MODELS` in `OcrService.ts` and `OCR_MODELS` in
+     `.env.example`: free-tier pick first, paid fallback after it (always keep
+     a paid fallback: a rate-limited free tier must slow OCR down, not fail it).
+   - `OCR_MODELS_HANDWRITTEN` only if handwriting needs a different chain.
+   - The owner sets the same values on Render.
+6. Record the result in section 2 ("Result"): the per-category table from the
+   report, the chosen chains, and why.
+7. **Owner:** check the chosen Gemini model's free-tier daily request limit in
+   Google AI Studio. It decides how many pages a day are read for free before
+   the paid fallback takes over. Note it in section 2.
+8. Type check, commit, open the PR to `main`.
+
+### Open questions
+
+- Google free-tier quotas per model are not visible through the API; they
+  need checking in AI Studio (step 7).
+- `mistral:mistral-ocr-latest` (dedicated OCR API) is not benchmarked: it needs
+  `MISTRAL_API_KEY`. Worth adding if handwriting results are weak.
+- Maths that needs LaTeX (fractions, integrals) is still shown as raw `$…$`
+  text: rendering it (KaTeX) is a separate decision, since it adds weight to
+  every page load.
+
+### After this branch
+
+Phase 3: test the page pipeline end to end against Supabase. Phase 4: the
+review screen (section 4). Phase 5: tuning and a per-user daily page allowance
+(the usage log in `ai_usage_log` now provides the data for it).
+
 ---
 
 ## 1. Benchmark
