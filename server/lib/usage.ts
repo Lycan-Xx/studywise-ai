@@ -18,6 +18,7 @@ const log = createLogger('usage');
 
 export type UsageFeature =
   | 'course_creation'
+  | 'course_rebuild'
   | 'test_generation'
   | 'exam_generation'
   | 'analysis'
@@ -46,7 +47,8 @@ export function usageContext(): UsageContext | undefined {
 
 /** The feature an API request belongs to, from its method and route. */
 export function featureForRoute(method: string, path: string): UsageFeature {
-  if (method === 'POST' && /\/courses\/generate$|\/courses\/[^/]+\/retry$/.test(path)) return 'course_creation';
+  if (method === 'POST' && /\/courses\/generate$/.test(path)) return 'course_creation';
+  if (method === 'POST' && /\/courses\/[^/]+\/(retry|rebuild)$/.test(path)) return 'course_rebuild';
   if (/\/test\/generate$/.test(path)) return 'test_generation';
   if (/\/exam\/generate$/.test(path)) return 'exam_generation';
   if (/\/insights\/request$|\/submit$/.test(path)) return 'analysis';

@@ -86,6 +86,9 @@ router.get('/courses/:courseId', authMiddleware, CourseController.getCourse);
 router.get('/courses/:courseId/modules', authMiddleware, CourseController.getCourseModules);
 router.delete('/courses/:courseId', authMiddleware, CourseController.deleteCourse);
 router.post('/courses/:courseId/retry', authMiddleware, CourseController.retryGeneration);
+router.patch('/courses/:courseId', authMiddleware, CourseController.updateCourse);
+router.get('/courses/:courseId/settings', authMiddleware, CourseController.getCourseSettings);
+router.post('/courses/:courseId/rebuild', authMiddleware, CourseController.rebuild);
 
 // Module test routes
 router.post('/courses/:courseId/modules/:moduleId/test/generate', authMiddleware, ModuleTestController.generateModuleTest);

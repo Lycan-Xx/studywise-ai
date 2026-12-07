@@ -10,8 +10,10 @@ import { createLogger } from "../lib/logger.js";
 const log = createLogger("ai");
 import {
   splitIntoSections,
+  MODULE_LENGTHS,
   type HeadingHint,
   type HeadingDetectionMethod,
+  type ModuleLength,
 } from "./moduleSplitter.js";
 
 interface GenerateQuestionsOptions {
@@ -21,6 +23,8 @@ interface GenerateQuestionsOptions {
   questionTypes: string[];
   subject?: string;
   focus?: string;
+  /** The student's notes about the course (exam format, what the lecturer stresses) */
+  instructions?: string | null;
 }
 
 interface GeneratedQuestion {
@@ -819,6 +823,7 @@ class MultiProviderAIService {
 
   private buildPrompt(options: GenerateQuestionsOptions): string {
     const { content, difficulty, questionCount, questionTypes, focus } = options;
+    const instructions = options.instructions?.trim().slice(0, 2000);
 
     // 15-20 pages ≈ 30K-50K chars; we pass full content and let the model handle it.
     // Cap at 80K chars (well within every provider's context window) to keep prompts sane.
@@ -867,6 +872,7 @@ REQUIREMENTS:
 - Include exact source text that supports each answer
 - Do NOT hallucinate facts — only use information present in the content above
 ${focus ? `- Focus areas: ${focus}` : ""}
+${instructions ? `- The student's notes about this course (follow them where the content allows, e.g. the exam's style or what the lecturer stresses; never ask about anything not in the content): ${instructions}` : ""}
 
 RESPONSE FORMAT — Return valid JSON only (no markdown, no preamble):
 {
@@ -1053,6 +1059,7 @@ Generate ${questionCount} questions now:`;
     courseId: string;
     detectedHeadings?: HeadingHint[];
     headingDetectionMethod?: HeadingDetectionMethod;
+    moduleLength?: ModuleLength;
   }): Promise<Array<{
     course_id: string;
     title: string;
@@ -1062,7 +1069,12 @@ Generate ${questionCount} questions now:`;
     estimated_read_time: number;
   }>> {
     const method = options.headingDetectionMethod || "none";
-    const sections = splitIntoSections(options.content, options.detectedHeadings || [], method);
+    const sections = splitIntoSections(
+      options.content,
+      options.detectedHeadings || [],
+      method,
+      MODULE_LENGTHS[options.moduleLength ?? "standard"]
+    );
     if (sections.length === 0) throw new Error("Document has no text content to split");
 
     const untitled = sections
@@ -1108,7 +1120,7 @@ Generate ${questionCount} questions now:`;
       .join("\n\n");
 
     const prompt = `You are naming sections of a student's study notes.
-${context ? `Subject context: ${context}\n` : ""}
+${context ? `The student's notes about this course: ${context}\n` : ""}
 Below are the opening lines of ${contents.length} consecutive section(s). Give each a short, specific title (2–8 words) describing its topic. Do not number the titles.
 
 ${excerpts}
@@ -1137,7 +1149,7 @@ The "titles" array must contain exactly ${contents.length} string(s), in order.`
     //       and wasted an API call for identical content.
     // MD5 of the full string is fast (<1 ms even for 200 K chars) and fixes both.
     const contentHash = createHash("md5").update(options.content).digest("hex");
-    const input = `${contentHash}-${options.difficulty}-${options.questionCount}-${options.questionTypes.join(",")}`;
+    const input = `${contentHash}-${options.difficulty}-${options.questionCount}-${options.questionTypes.join(",")}-${options.instructions ?? ""}`;
     return createHash("md5").update(input).digest("hex");
   }
 

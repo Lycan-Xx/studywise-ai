@@ -1,4 +1,4 @@
-import { CheckCircle2, ChevronLeft, GraduationCap } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, GraduationCap, Settings2 } from 'lucide-react';
 import { Link } from 'wouter';
 import type { Course, Module } from '../../stores/useCourseStore';
 import { scoreTone } from '@/lib/format';
@@ -15,10 +15,12 @@ interface ModuleSidebarProps {
   scores: Record<string, ModuleScore>;
   onSelect: (moduleId: string) => void;
   onTakeExam: () => void;
+  /** Opens the course settings (title, instructions, sources, rebuild) */
+  onOpenSettings?: () => void;
 }
 
 /** Module navigation. Rendered as a fixed column on desktop and inside a sheet on mobile. */
-export function ModuleSidebar({ course, modules, currentModuleId, scores, onSelect, onTakeExam }: ModuleSidebarProps) {
+export function ModuleSidebar({ course, modules, currentModuleId, scores, onSelect, onTakeExam, onOpenSettings }: ModuleSidebarProps) {
   const testedCount = modules.filter((m) => scores[m.id]?.attempts > 0).length;
 
   return (
@@ -31,9 +33,21 @@ export function ModuleSidebar({ course, modules, currentModuleId, scores, onSele
           <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           Library
         </Link>
-        <h2 className="mt-3 font-semibold leading-snug text-studywise-gray-900 line-clamp-2" title={course.title}>
-          {course.title}
-        </h2>
+        <div className="mt-3 flex items-start gap-2">
+          <h2 className="min-w-0 flex-1 font-semibold leading-snug text-studywise-gray-900 line-clamp-2" title={course.title}>
+            {course.title}
+          </h2>
+          {onOpenSettings && (
+            <button
+              onClick={onOpenSettings}
+              aria-label="Course settings"
+              title="Course settings"
+              className="-mr-1 -mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-studywise-gray-500 transition-colors hover:bg-studywise-gray-100 hover:text-primary"
+            >
+              <Settings2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
         <p className="mt-1 text-sm text-studywise-gray-500">
           {testedCount} of {modules.length} {modules.length === 1 ? 'module' : 'modules'} tested
         </p>

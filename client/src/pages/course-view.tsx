@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams, useSearch } from 'wouter';
-import { AlertTriangle, ChevronLeft, Loader2, Menu } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, Loader2, Menu, Settings2 } from 'lucide-react';
 import { useCourseStore } from '../stores/useCourseStore';
 import { ModuleSidebar, type ModuleScore } from '../components/course/ModuleSidebar';
 import { ModuleContent } from '../components/course/ModuleContent';
+import { CourseSettingsSheet } from '../components/course/CourseSettingsSheet';
+import type { RebuildOutcome } from '../stores/useCourseStore';
 import { Button } from '../components/ui/button';
 import { Skeleton } from '../components/ui/skeleton';
 import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet';
@@ -20,6 +22,7 @@ export default function CourseView() {
 
   const [loadFailed, setLoadFailed] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
 
   // Scores are a nice-to-have; the course still works without them
@@ -82,6 +85,18 @@ export default function CourseView() {
     setLocation(`/courses/${courseId}?module=${moduleId}`);
   };
 
+  const openSettings = () => {
+    setNavOpen(false);
+    setSettingsOpen(true);
+  };
+
+  // Stay on the module the student was reading, in its rebuilt form
+  const afterRebuild = (outcome: RebuildOutcome) => {
+    setSettingsOpen(false);
+    const next = current ? outcome.moves[current.id] : undefined;
+    setLocation(next ? `/courses/${courseId}?module=${next}` : `/courses/${courseId}`, { replace: true });
+  };
+
   const takeExam = () => {
     setNavOpen(false);
     setLocation(`/courses/${courseId}/exam`);
@@ -137,6 +152,7 @@ export default function CourseView() {
       scores={scores}
       onSelect={goToModule}
       onTakeExam={takeExam}
+      onOpenSettings={openSettings}
     />
   );
 
@@ -163,6 +179,9 @@ export default function CourseView() {
           <Button variant="outline" size="sm" onClick={() => setNavOpen(true)} className="gap-1.5">
             <Menu className="h-4 w-4" aria-hidden="true" />
             {currentIndex + 1}/{modules.length}
+          </Button>
+          <Button variant="ghost" size="icon" onClick={openSettings} aria-label="Course settings" className="h-9 w-9">
+            <Settings2 className="h-5 w-5" />
           </Button>
         </div>
 
@@ -198,6 +217,8 @@ export default function CourseView() {
           onTakeExam={takeExam}
         />
       </div>
+
+      <CourseSettingsSheet course={currentCourse!} open={settingsOpen} onOpenChange={setSettingsOpen} onRebuilt={afterRebuild} />
     </div>
   );
 }

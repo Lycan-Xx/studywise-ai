@@ -13,6 +13,7 @@ export const queryKeys = {
   modulePerformance: (courseId: string) => ['module-performance', courseId] as const,
   /** A course with its modules (the full module text) */
   course: (courseId: string) => ['course', courseId] as const,
+  courseSettings: (courseId: string) => ['course-settings', courseId] as const,
   usage: ['usage'] as const,
 };
 
@@ -39,6 +40,53 @@ export function useModulePerformance(courseId: string | undefined) {
     queryKey: queryKeys.modulePerformance(courseId ?? ''),
     queryFn: async () => asArray(await ApiService.getModulePerformance(courseId!)),
     enabled: !!courseId,
+  });
+}
+
+export type ModuleLength = 'short' | 'standard' | 'long';
+
+export interface RebuildStatus {
+  limit: number;
+  leftToday: number;
+  nextAt: string | null;
+  running: boolean;
+  last: {
+    status: 'running' | 'done' | 'failed';
+    module_length: ModuleLength;
+    modules_before: number | null;
+    modules_after: number | null;
+    results_moved: number | null;
+    results_unlinked: number | null;
+    error: string | null;
+    started_at: string;
+    finished_at: string | null;
+  } | null;
+}
+
+export interface CourseSettings {
+  title: string;
+  user_context: string;
+  module_length: ModuleLength;
+  /** The instructions changed since the modules were built */
+  instructions_changed: boolean;
+  sources: Array<{
+    filename: string | null;
+    file_type: string | null;
+    added_at: string;
+    characters: number | null;
+    words: number | null;
+  }>;
+  /** Null until the database migration for rebuilding is applied */
+  rebuild: RebuildStatus | null;
+  migration_needed: boolean;
+}
+
+/** The course settings panel's data (fetched only while the panel is open) */
+export function useCourseSettings(courseId: string | undefined, enabled: boolean) {
+  return useQuery<CourseSettings>({
+    queryKey: queryKeys.courseSettings(courseId ?? ''),
+    queryFn: () => ApiService.getCourseSettings(courseId!),
+    enabled: !!courseId && enabled,
   });
 }
 
@@ -85,7 +133,17 @@ export function refreshCourse(courseId?: string) {
     // The old modules are gone: don't show them even briefly
     queryClient.removeQueries({ queryKey: queryKeys.course(courseId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.modulePerformance(courseId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.courseSettings(courseId) });
   }
+}
+
+/** A course's title or instructions changed: update every cached copy */
+export function applyCourseChange(course: { id: string } & Record<string, any>) {
+  queryClient.setQueryData<any[]>(queryKeys.courses, (old) => old?.map((c) => (c.id === course.id ? { ...c, ...course } : c)));
+  queryClient.setQueryData<any>(queryKeys.course(course.id), (old: any) => (old ? { ...old, course: { ...old.course, ...course } } : old));
+  // Course titles also appear in the scores
+  void queryClient.invalidateQueries({ queryKey: queryKeys.coursePerformance });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.courseSettings(course.id) });
 }
 
 /** A course was deleted */

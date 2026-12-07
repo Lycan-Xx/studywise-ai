@@ -34,7 +34,7 @@ export class ModuleTestController {
       // Verify course ownership before accessing module
       const { data: course, error: courseError } = await supabase
         .from('courses')
-        .select('id')
+        .select('id, user_context')
         .eq('id', courseId)
         .eq('user_id', userId)
         .single();
@@ -72,6 +72,7 @@ export class ModuleTestController {
         difficulty: preferences.default_difficulty,
         questionCount: preferences.default_questions_per_module,
         questionTypes,
+        instructions: course.user_context,
       });
 
       // Create test record
@@ -181,7 +182,7 @@ export class ModuleTestController {
       // Get course metadata (no longer need source_content — we sample per module instead)
       const { data: course } = await supabase
         .from('courses')
-        .select('id, title')
+        .select('id, title, user_context')
         .eq('id', courseId)
         .eq('user_id', userId)
         .single();
@@ -234,6 +235,7 @@ export class ModuleTestController {
             questionCount: questionsPerModule,
             questionTypes,
             subject: mod.title, // scopes the AI to the module's topic
+            instructions: course.user_context,
           })
         )
       );

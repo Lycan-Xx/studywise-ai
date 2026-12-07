@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 import { ApiService } from '../services/apiService';
 import { queryClient } from '../lib/queryClient';
-import { queryKeys, refreshCourse } from '../lib/queries';
+import { applyCourseChange, queryKeys, refreshCourse, type ModuleLength } from '../lib/queries';
 
 interface CourseBundle {
   course: Course;
@@ -56,6 +56,15 @@ export interface Course {
   last_studied_at?: string;
 }
 
+export interface RebuildOutcome {
+  modulesBefore: number;
+  modulesAfter: number;
+  resultsMoved: number;
+  resultsUnlinked: number;
+  /** Old module id → new module id */
+  moves: Record<string, string>;
+}
+
 export type GenerationStage = 'reading' | 'ocr' | 'organizing';
 
 export interface GenerateOptions {
@@ -96,6 +105,10 @@ interface CourseState {
   /** Fetch one module (its formatted version is ready) and swap it in */
   refreshModule: (courseId: string, moduleId: string) => Promise<void>;
   retryCourse: (courseId: string) => Promise<Course>;
+  /** Change the title and/or instructions */
+  updateCourse: (courseId: string, changes: { title?: string; user_context?: string | null }) => Promise<Course>;
+  /** Rebuild the modules with the current instructions */
+  rebuildCourse: (courseId: string, moduleLength: ModuleLength) => Promise<RebuildOutcome>;
   selectModule: (moduleId: string) => void;
   
   // Computed
@@ -226,25 +239,32 @@ export const useCourseStore = create<CourseState>()(
 
       retryCourse: async (courseId: string) => {
         set({ isGenerating: true, generationError: null });
-        
         try {
           const course = await ApiService.retryCourseGeneration(courseId);
-          refreshCourse(courseId); // the old modules are gone
-          
-          // After retry, we also need to fetch the newly generated modules
-          const modules = await fetchModules(courseId);
-          queryClient.setQueryData<CourseBundle>(queryKeys.course(courseId), { course, modules });
-          
-          set({ 
-            currentCourse: course, 
-            modules,
-            currentModule: modules[0] || null,
-            isGenerating: false 
-          });
+          await showRebuilt(courseId, course);
           return course;
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : 'Unknown error';
           set({ generationError: errorMessage, isGenerating: false });
+          throw error;
+        }
+      },
+
+      updateCourse: async (courseId, changes) => {
+        const course: Course = await ApiService.updateCourse(courseId, changes);
+        applyCourseChange(course);
+        if (get().currentCourse?.id === courseId) set({ currentCourse: { ...get().currentCourse!, ...course } });
+        return course;
+      },
+
+      rebuildCourse: async (courseId, moduleLength) => {
+        set({ isGenerating: true, generationError: null });
+        try {
+          const { course, outcome } = await ApiService.rebuildCourse(courseId, moduleLength);
+          await showRebuilt(courseId, course);
+          return outcome as RebuildOutcome;
+        } catch (error) {
+          set({ isGenerating: false });
           throw error;
         }
       },
@@ -294,6 +314,26 @@ export const useCourseStore = create<CourseState>()(
     { name: 'CourseStore' }
   )
 );
+
+/** After a rebuild the old modules are gone: fetch and show the new ones */
+async function showRebuilt(courseId: string, course: Course) {
+  refreshCourse(courseId);
+  const onCourse = () => {
+    const open = useCourseStore.getState().currentCourse;
+    return !open || open.id === courseId;
+  };
+  try {
+    const modules = await fetchModules(courseId);
+    queryClient.setQueryData<CourseBundle>(queryKeys.course(courseId), { course, modules });
+    useCourseStore.setState(
+      onCourse() ? { currentCourse: course, modules, currentModule: modules[0] ?? null, isGenerating: false } : { isGenerating: false }
+    );
+  } catch {
+    // The rebuild itself worked; load the course again normally
+    useCourseStore.setState({ isGenerating: false });
+    if (onCourse()) void useCourseStore.getState().loadCourse(courseId).catch(() => {});
+  }
+}
 
 // Helper functions
 
