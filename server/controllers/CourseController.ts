@@ -3,6 +3,36 @@ import { supabase } from '../lib/supabase';
 import { aiService } from '../services/AIService';
 import { formatCourse, needsFormatting, tidyText } from '../services/formatting/ModuleFormatter.js';
 
+/**
+ * Course fields the app uses. Leaves out the uploaded document (source_content)
+ * and its search index: they can be hundreds of KB per course and the app never
+ * shows them.
+ */
+const COURSE_COLUMNS =
+  'id, user_id, title, description, source_filename, source_file_type, user_context, parsing_status, ' +
+  'parsing_error, used_fallback, total_modules, created_at, updated_at, last_studied_at, heading_detection_method';
+
+/** A course row as sent to the app (see COURSE_COLUMNS) */
+function forClient<T extends Record<string, any> | null | undefined>(course: T): T {
+  if (!course) return course;
+  const { source_content, search_vector, detected_headings, ...rest } = course as Record<string, any>;
+  return rest as T;
+}
+
+/**
+ * A module as sent to the app: only the text to display. The original text
+ * stays on the server (questions are matched against it); the formatted
+ * version, once ready, replaces the code-tidied one.
+ */
+function moduleForClient(m: any, formattingSupported: boolean) {
+  const { content, formatted_content, ...rest } = m;
+  return {
+    ...rest,
+    format_status: formattingSupported && needsFormatting(m) ? 'pending' : m.format_status ?? null,
+    display_content: formatted_content || tidyText(content ?? ''),
+  };
+}
+
 
 
 export class CourseController {
@@ -96,7 +126,7 @@ export class CourseController {
           .eq('id', course.id)
           .single();
 
-        res.json(updatedCourse);
+        res.json(forClient(updatedCourse));
         // Readable versions of the new modules, in the background
         void formatCourse(updatedCourse?.id ?? req.params.courseId, req.user!.id).catch((err) => console.error('Formatting failed:', err));
         return;
@@ -130,7 +160,7 @@ export class CourseController {
           .eq('id', course.id)
           .single();
 
-        res.json(updatedCourse);
+        res.json(forClient(updatedCourse));
         // Readable versions of the new modules, in the background
         void formatCourse(updatedCourse?.id ?? req.params.courseId, req.user!.id).catch((err) => console.error('Formatting failed:', err));
         return;
@@ -154,7 +184,7 @@ export class CourseController {
 
       const { data: course, error } = await supabase
         .from('courses')
-        .select()
+        .select(COURSE_COLUMNS)
         .eq('id', courseId)
         .eq('user_id', userId)
         .single();
@@ -190,11 +220,11 @@ export class CourseController {
         return res.status(404).json({ message: 'Course not found' });
       }
 
-      const { data: modules, error } = await supabase
-        .from('modules')
-        .select()
-        .eq('course_id', courseId)
-        .order('module_order', { ascending: true });
+      // ?module=<id> returns just that module (used by live updates)
+      const onlyModule = typeof req.query.module === 'string' ? req.query.module : null;
+      let query = supabase.from('modules').select().eq('course_id', courseId);
+      if (onlyModule) query = query.eq('id', onlyModule);
+      const { data: modules, error } = await query.order('module_order', { ascending: true });
 
       if (error) throw error;
 
@@ -205,13 +235,7 @@ export class CourseController {
       const pending = formattingSupported && rows.some(needsFormatting);
       if (pending) void formatCourse(courseId, userId!).catch((err) => console.error('Formatting failed:', err));
 
-      return res.json(
-        rows.map((m) => ({
-          ...m,
-          format_status: formattingSupported && needsFormatting(m) ? 'pending' : m.format_status ?? null,
-          display_content: m.formatted_content || tidyText(m.content ?? ''),
-        }))
-      );
+      return res.json(rows.map((m) => moduleForClient(m, formattingSupported)));
     } catch (error) {
       return res.status(500).json({ message: 'Failed to fetch modules' });
     }
@@ -233,7 +257,7 @@ export class CourseController {
 
       const { data: courses, error } = await supabase
         .from('courses')
-        .select()
+        .select(COURSE_COLUMNS)
         .eq('user_id', userId)
         .order('created_at', { ascending: false });
 
@@ -346,7 +370,7 @@ export class CourseController {
           .select()
           .single();
 
-        res.json(updatedCourse);
+        res.json(forClient(updatedCourse));
         // Readable versions of the new modules, in the background
         void formatCourse(updatedCourse?.id ?? req.params.courseId, req.user!.id).catch((err) => console.error('Formatting failed:', err));
         return;
@@ -378,7 +402,7 @@ export class CourseController {
           .select()
           .single();
 
-        res.json(updatedCourse);
+        res.json(forClient(updatedCourse));
         // Readable versions of the new modules, in the background
         void formatCourse(updatedCourse?.id ?? req.params.courseId, req.user!.id).catch((err) => console.error('Formatting failed:', err));
         return;
