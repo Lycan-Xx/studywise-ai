@@ -4,6 +4,9 @@ import "../config.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { createHash } from "crypto";
 import { nanoid } from "nanoid";
+import { createLogger } from "../lib/logger.js";
+
+const log = createLogger("ai");
 import {
   splitIntoSections,
   type HeadingHint,
@@ -168,7 +171,7 @@ class MultiProviderAIService {
         maxTokens: 1_000_000,
       });
 
-      console.log("✅ Gemini 2.5 Flash + Flash-Lite initialized (free tier, 1M context)");
+      log.debug("✅ Gemini 2.5 Flash + Flash-Lite initialized (free tier, 1M context)");
     }
 
     // ── 2. Groq (LPU inference — ultra fast, fully OpenAI-compatible) ───────
@@ -215,9 +218,9 @@ class MultiProviderAIService {
         maxTokens: 10_000_000, // 10M context window — perfect for 15-20 page docs
       });
 
-      console.log("✅ Groq initialized: Llama 3.1 8B (14.4K RPD) + Llama 3.3 70B + Llama 4 Scout (10M ctx)");
+      log.debug("✅ Groq initialized: Llama 3.1 8B (14.4K RPD) + Llama 3.3 70B + Llama 4 Scout (10M ctx)");
     } else {
-      console.log("ℹ️ GROQ_API_KEY not set — Groq providers disabled (free, worth enabling)");
+      log.debug("ℹ️ GROQ_API_KEY not set — Groq providers disabled (free, worth enabling)");
     }
 
     // ── 3. Cerebras (wafer-scale WSE — fastest inference on the planet) ─────
@@ -238,9 +241,9 @@ class MultiProviderAIService {
         maxTokens: 128_000,   // request 128K expansion in dashboard (default 8K)
       });
 
-      console.log("✅ Cerebras initialized: Llama 3.3 70B @ ~2,300 tok/s (1M tokens/day free)");
+      log.debug("✅ Cerebras initialized: Llama 3.3 70B @ ~2,300 tok/s (1M tokens/day free)");
     } else {
-      console.log("ℹ️ CEREBRAS_API_KEY not set — Cerebras disabled (free, sign up at cloud.cerebras.ai)");
+      log.debug("ℹ️ CEREBRAS_API_KEY not set — Cerebras disabled (free, sign up at cloud.cerebras.ai)");
     }
 
     // ── 4. DeepSeek direct (your paid key — best value frontier model) ─────
@@ -262,7 +265,7 @@ class MultiProviderAIService {
         maxTokens: 1_000_000,
       });
 
-      console.log("✅ DeepSeek V4 Flash initialized (1M context, paid key)");
+      log.debug("✅ DeepSeek V4 Flash initialized (1M context, paid key)");
     }
 
     // ── 5. OpenRouter (paid priority provider + free-tier fallbacks) ────────
@@ -355,13 +358,13 @@ class MultiProviderAIService {
         maxTokens: 128_000,
       });
 
-      console.log("✅ OpenRouter initialized: DeepSeek V4 Flash (paid, priority) + 5 free models (Llama 4 Scout 10M + DeepSeek R1 + Qwen3 235B + GPT-OSS 120B + Llama 3.3 70B)");
+      log.debug("✅ OpenRouter initialized: DeepSeek V4 Flash (paid, priority) + 5 free models (Llama 4 Scout 10M + DeepSeek R1 + Qwen3 235B + GPT-OSS 120B + Llama 3.3 70B)");
     } else {
-      console.log("ℹ️ OPENROUTER_API_KEY not set — OpenRouter free models disabled");
+      log.debug("ℹ️ OPENROUTER_API_KEY not set — OpenRouter free models disabled");
     }
 
     const activeRealProviders = this.providers.size;
-    console.log(`🤖 Multi-provider AI service ready — ${activeRealProviders} provider(s)`);
+    log.debug(`🤖 Multi-provider AI service ready — ${activeRealProviders} provider(s)`);
     if (activeRealProviders === 0) {
       console.error("❌ No AI provider keys configured — question generation will fail. Set OPENROUTER_API_KEY.");
     }
@@ -790,7 +793,7 @@ class MultiProviderAIService {
       }
 
       if (attempt === 0) {
-        console.log(`🔍 Available providers: ${available.map(([, p]) => p.name).join(", ")}`);
+        log.debug(`🔍 Available providers: ${available.map(([, p]) => p.name).join(", ")}`);
       }
 
       // Prefer untried providers; fall back to top available if all tried
@@ -801,7 +804,7 @@ class MultiProviderAIService {
       const provider = this.providers.get(providerId)!;
 
       try {
-        console.log(`🔄 [Attempt ${attempt + 1}/${maxAttempts}] Trying ${provider.name}`);
+        log.debug(`🔄 [Attempt ${attempt + 1}/${maxAttempts}] Trying ${provider.name}`);
         return await this.makeProviderRequest(providerId, prompt);
       } catch (error) {
         lastError = error as Error;
@@ -819,7 +822,7 @@ class MultiProviderAIService {
     const contentHash = this.generateContentHash(options);
     const cached = this.getCachedQuestions(contentHash);
     if (cached) {
-      console.log("📋 Returning cached questions");
+      log.debug("📋 Returning cached questions");
       return cached;
     }
 
@@ -1292,7 +1295,7 @@ The "titles" array must contain exactly ${contents.length} string(s), in order.`
     for (const [k, v] of this.cache.entries()) {
       if (now > v.expiresAt) { this.cache.delete(k); n++; }
     }
-    if (n > 0) console.log(`🧹 Cache cleanup: removed ${n} expired entries`);
+    if (n > 0) log.debug(`🧹 Cache cleanup: removed ${n} expired entries`);
   }
 
   private sleep(ms: number): Promise<void> {
