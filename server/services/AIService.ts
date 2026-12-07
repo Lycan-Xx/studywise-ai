@@ -393,38 +393,6 @@ class MultiProviderAIService {
     }
   }
 
-  private getAvailableProvider(options?: GenerateQuestionsOptions): string | null {
-    const contentLength = options?.content?.length || 0;
-
-    const available = Array.from(this.providers.entries())
-      .filter(([, p]) => {
-        const now = Date.now();
-        if (p.cooldownUntil && now > p.cooldownUntil) {
-          p.available = true;
-          p.cooldownUntil = undefined;
-          p.requestCount = 0;
-          console.log(`✅ Provider ${p.name} cooldown expired — back online`);
-        }
-        if (!p.available || p.requestCount >= p.maxRequests) return false;
-        // Skip if content is too large for this provider
-        // Rule of thumb: 1 token ≈ 4 chars; apply 50% safety buffer
-        if (p.maxTokens && contentLength > p.maxTokens * 4 * 0.5) return false;
-        return true;
-      })
-      .sort(([, a], [, b]) => {
-        if (a.priority !== b.priority) return a.priority - b.priority;
-        return (a.costPerToken || 0) - (b.costPerToken || 0);
-      });
-
-    if (available.length === 0) {
-      console.warn("⚠️ No available providers. Current status:");
-      this.logProviderStatus();
-      return null;
-    }
-
-    return available[0][0];
-  }
-
   // ── Request helpers ──────────────────────────────────────────────────────
 
   private async makeGeminiRequest(model: string, prompt: string): Promise<string> {
@@ -850,14 +818,25 @@ class MultiProviderAIService {
 
       const available = Array.from(this.providers.entries())
         .filter(([, p]) => {
-          const cooldownOk = !p.cooldownUntil || now >= p.cooldownUntil;
-          if (!cooldownOk && p.cooldownUntil && now >= p.cooldownUntil) {
+          // Bring a provider back once its cooldown has expired. Providers disabled
+          // without a cooldown (bad key, unknown model) stay off for the session.
+          if (p.cooldownUntil && now >= p.cooldownUntil) {
             p.available = true;
             p.cooldownUntil = undefined;
+            p.requestCount = 0;
+            console.log(`✅ Provider ${p.name} cooldown expired — back online`);
           }
-          return p.available && p.requestCount < p.maxRequests && cooldownOk;
+          if (!p.available || p.requestCount >= p.maxRequests) return false;
+          // Skip providers whose context window is too small for this prompt
+          // (≈4 chars per token, with a 50% safety buffer).
+          if (p.maxTokens && prompt.length > p.maxTokens * 4 * 0.5) return false;
+          return true;
         })
-        .sort(([, a], [, b]) => a.priority - b.priority);
+        .sort(([, a], [, b]) =>
+          a.priority !== b.priority
+            ? a.priority - b.priority
+            : (a.costPerToken || 0) - (b.costPerToken || 0)
+        );
 
       if (available.length === 0) {
         console.warn("⚠️ No providers available — waiting 2 s…");
