@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams, useSearch } from 'wouter';
 import { AlertTriangle, ChevronLeft, Loader2, Menu } from 'lucide-react';
 import { useCourseStore } from '../stores/useCourseStore';
@@ -7,7 +7,7 @@ import { ModuleContent } from '../components/course/ModuleContent';
 import { Button } from '../components/ui/button';
 import { Skeleton } from '../components/ui/skeleton';
 import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet';
-import { ApiService } from '../services/apiService';
+import { useModulePerformance } from '@/lib/queries';
 import { useToast } from '@/hooks/use-toast';
 
 export default function CourseView() {
@@ -18,23 +18,26 @@ export default function CourseView() {
   const { currentCourse, modules, isLoadingCourse, isGenerating, loadCourse, refreshModules, retryCourse } = useCourseStore();
 
   const [loadFailed, setLoadFailed] = useState(false);
-  const [scores, setScores] = useState<Record<string, ModuleScore>>({});
   const [navOpen, setNavOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  // Scores are a nice-to-have; the course still works without them
+  const perfQuery = useModulePerformance(courseId);
+  const scores = useMemo<Record<string, ModuleScore>>(
+    () =>
+      Object.fromEntries(
+        (perfQuery.data ?? []).map((r: any) => [
+          r.module_id,
+          { attempts: Number(r.total_attempts) || 0, average: Number(r.average_score) || 0 },
+        ])
+      ),
+    [perfQuery.data]
+  );
 
   const load = () => {
     if (!courseId) return;
     setLoadFailed(false);
     loadCourse(courseId).catch(() => setLoadFailed(true));
-    ApiService.getModulePerformance(courseId)
-      .then((rows: any[]) =>
-        setScores(
-          Object.fromEntries(
-            rows.map((r) => [r.module_id, { attempts: Number(r.total_attempts) || 0, average: Number(r.average_score) || 0 }])
-          )
-        )
-      )
-      .catch(() => setScores({})); // scores are a nice-to-have; the course still works without them
   };
 
   useEffect(load, [courseId]);

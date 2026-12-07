@@ -3,6 +3,7 @@ import { CourseController } from './controllers/CourseController.js';
 import { ModuleTestController } from './controllers/ModuleTestController.js';
 import { ResultsController } from './controllers/ResultsController.js';
 import { IngestController } from './controllers/IngestController.js';
+import { UsageController } from './controllers/UsageController.js';
 import { createHash } from 'node:crypto';
 import { supabase } from './lib/supabase.js';
 import { runWithUsage, featureForRoute } from './lib/usage.js';
@@ -107,6 +108,7 @@ router.put('/ingest/jobs/:jobId/pages/:page', authMiddleware, IngestController.p
 router.post('/ingest/jobs/:jobId/complete', authMiddleware, IngestController.complete);
 
 // User profile routes
+router.get('/user/usage', authMiddleware, UsageController.getMyUsage);
 router.get('/user/profile', authMiddleware, async (req, res) => {
   try {
     const { data, error } = await supabase

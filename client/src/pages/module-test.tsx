@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { ApiService } from '@/services/apiService';
 import { useCourseStore } from '@/stores/useCourseStore';
+import { refreshAfterTest } from '@/lib/queries';
 import { TestPreviewModal } from '@/components/test/TestPreviewModal';
 import { TestTakingOverlay, type SubmitDetails } from '@/components/test/TestTakingOverlay';
 
@@ -104,6 +105,7 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
         questionTimes: details?.questionTimes,
         flagged: details?.flagged,
       });
+      refreshAfterTest(courseId); // scores in the library, results and sidebar
 
       // Navigate to test summary
       setLocation(`/tests/${test.id}/summary`);

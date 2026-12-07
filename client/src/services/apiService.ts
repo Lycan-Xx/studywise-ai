@@ -287,6 +287,13 @@ export class ApiService {
     return response.json();
   }
 
+  /** The signed-in user's own AI usage and its cost */
+  static async getMyUsage(): Promise<any> {
+    const response = await this.get('/api/user/usage');
+    if (!response.ok) await this.throwResponseError(response, 'Could not load your usage');
+    return response.json();
+  }
+
   /**
    * Get all module-level performance results for a course
    */

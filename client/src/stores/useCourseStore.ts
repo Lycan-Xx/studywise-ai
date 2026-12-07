@@ -1,6 +1,25 @@
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 import { ApiService } from '../services/apiService';
+import { queryClient } from '../lib/queryClient';
+import { queryKeys, refreshCourse } from '../lib/queries';
+
+interface CourseBundle {
+  course: Course;
+  modules: Module[];
+}
+
+async function fetchModules(courseId: string): Promise<Module[]> {
+  const response = await ApiService.get(`/api/courses/${courseId}/modules`);
+  if (!response.ok) throw new Error('Failed to load modules');
+  return response.json();
+}
+
+/** Course and modules in parallel */
+async function fetchCourseBundle(courseId: string): Promise<CourseBundle> {
+  const [course, modules] = await Promise.all([ApiService.fetchCourse(courseId), fetchModules(courseId)]);
+  return { course, modules };
+}
 
 export interface Module {
   id: string;
@@ -142,6 +161,7 @@ export const useCourseStore = create<CourseState>()(
           });
 
           set({ currentCourse: course, isGenerating: false, generationStage: null, ocrProgress: null, generationNotice: notice });
+          refreshCourse(); // the library and scores now include it
           return course;
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -151,34 +171,44 @@ export const useCourseStore = create<CourseState>()(
       },
 
       loadCourse: async (courseId: string) => {
-        set({ isLoadingCourse: true });
-        
-        try {
-          // Course and modules in parallel
-          const [course, modulesResponse] = await Promise.all([
-            ApiService.fetchCourse(courseId),
-            ApiService.get(`/api/courses/${courseId}/modules`),
-          ]);
-          if (!modulesResponse.ok) throw new Error('Failed to load modules');
-          const modules: Module[] = await modulesResponse.json();
-          
+        // A course opened before shows at once from the cache, then refreshes
+        // in the background (module text is the largest download in the app)
+        const key = queryKeys.course(courseId);
+        const cached = queryClient.getQueryData<CourseBundle>(key);
+        const show = ({ course, modules }: CourseBundle) => {
+          const { currentModule } = get();
           set({
             currentCourse: course,
             modules,
-            currentModule: modules[0] || null,
+            // Keep the open module on a background refresh
+            currentModule: modules.find((m) => m.id === currentModule?.id) ?? modules[0] ?? null,
             isLoadingCourse: false,
           });
+        };
+        if (cached) show(cached);
+        else set({ isLoadingCourse: true });
+
+        try {
+          // Returns the cached copy without a request while it is fresh (30 s)
+          const fresh = await queryClient.fetchQuery({ queryKey: key, queryFn: () => fetchCourseBundle(courseId) });
+          // A background refresh only replaces the course if the user is still on it
+          if (!cached || (fresh !== cached && get().currentCourse?.id === courseId)) show(fresh);
         } catch (error) {
           set({ isLoadingCourse: false });
-          throw error;
+          // Offline or a weak connection: keep showing the cached copy
+          if (!cached) throw error;
         }
       },
 
       refreshModules: async (courseId: string) => {
         // Silent: picks up formatted text while the course is open
-        const response = await ApiService.get(`/api/courses/${courseId}/modules`);
-        if (!response.ok) return;
-        const modules: Module[] = await response.json();
+        let modules: Module[];
+        try {
+          modules = await fetchModules(courseId);
+        } catch {
+          return;
+        }
+        queryClient.setQueryData<CourseBundle>(queryKeys.course(courseId), (old) => (old ? { ...old, modules } : old));
         if (get().currentCourse?.id === courseId) set({ modules });
       },
 
@@ -187,11 +217,11 @@ export const useCourseStore = create<CourseState>()(
         
         try {
           const course = await ApiService.retryCourseGeneration(courseId);
+          refreshCourse(courseId); // the old modules are gone
           
           // After retry, we also need to fetch the newly generated modules
-          const modulesResponse = await ApiService.get(`/api/courses/${courseId}/modules`);
-          if (!modulesResponse.ok) throw new Error('Failed to load modules after retry');
-          const modules: Module[] = await modulesResponse.json();
+          const modules = await fetchModules(courseId);
+          queryClient.setQueryData<CourseBundle>(queryKeys.course(courseId), { course, modules });
           
           set({ 
             currentCourse: course, 

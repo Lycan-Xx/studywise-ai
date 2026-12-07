@@ -3,6 +3,8 @@ import { createContext, useContext, useEffect, useState, ReactNode, useRef } fro
 import { User, Session, AuthError } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
 import { useResultsStore } from '@/stores/useResultsStore'
+import { useCourseStore } from '@/stores/useCourseStore'
+import { queryClient } from '@/lib/queryClient'
 
 interface AuthContextType {
   user: User | null
@@ -59,6 +61,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           localStorage.removeItem('results-store')
           localStorage.removeItem('studywise-test')
           console.log('Cleared user-specific caches on auth change')
+        }
+        // Signed out or switched account: drop the previous person's data
+        if (previousUserId.current !== null) {
+          queryClient.clear()
+          useCourseStore.getState().reset()
         }
         previousUserId.current = newUserId
       }
