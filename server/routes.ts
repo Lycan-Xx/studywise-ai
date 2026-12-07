@@ -1,11 +1,9 @@
 import { Router } from 'express';
-import TestController from './controllers/TestController.js';
 import { CourseController } from './controllers/CourseController.js';
 import { ModuleTestController } from './controllers/ModuleTestController.js';
 import { ResultsController } from './controllers/ResultsController.js';
 import { IngestController } from './controllers/IngestController.js';
-import { aiService } from './services/AIService.js';
-import { DatabaseService, supabase } from './lib/supabase.js';
+import { supabase } from './lib/supabase.js';
 
 const router = Router();
 
