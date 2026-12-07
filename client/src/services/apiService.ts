@@ -1,6 +1,8 @@
 import { supabase } from '@/lib/supabase';
 
-const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || '';
+// Reference the variable directly: touching the whole import.meta.env object
+// makes Vite inline EVERY VITE_* variable into the public bundle.
+const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
 export class ApiService {
   private static getFullUrl(endpoint: string): string {
