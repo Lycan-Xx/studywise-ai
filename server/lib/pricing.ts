@@ -74,8 +74,10 @@ export function pricesUpdatedAt(): number {
 
 export function priceFor(provider: string, model: string): Price | undefined {
   const id = provider === 'openrouter' ? model.replace(/:free$/, '') : EQUIVALENT[`${provider}:${model}`];
-  if (!id) return undefined;
-  return live.get(id) ?? FALLBACK[id];
+  if (id) return live.get(id) ?? FALLBACK[id];
+  // Google's own API uses the same model names as OpenRouter's google/… ids
+  if (provider === 'gemini') return live.get(`google/${model}`);
+  return undefined;
 }
 
 /** What a call costs at list price, or null when the model has no known price. */

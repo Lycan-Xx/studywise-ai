@@ -95,7 +95,8 @@ interface Row {
 
 const queue: Row[] = [];
 let flushTimer: NodeJS.Timeout | null = null;
-let disabled = false;
+// AI_USAGE_LOG=off: count in this process only, write nothing (benchmarks, scripts)
+let disabled = process.env.AI_USAGE_LOG === 'off';
 
 /** Running totals since start-up, for the console. */
 export const sessionUsage = { calls: 0, failed: 0, costUsd: 0, listCostUsd: 0 };

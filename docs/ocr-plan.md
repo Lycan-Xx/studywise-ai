@@ -10,7 +10,7 @@ accurate enough that the generated questions are right.
 
 | # | Phase | Output | Status |
 |---|-------|--------|--------|
-| 1 | **Benchmark** candidate OCR models on real Nigerian handouts | `benchmark/results/<run>/report.md` | tooling ready |
+| 1 | **Benchmark** candidate OCR models on real Nigerian handouts | `benchmark/results/<run>/report.md` | tooling ready and smoke-tested (Dec 2026); waiting on real sample pages |
 | 2 | **Decide** which model(s) to use for typed scans and handwriting | `OCR_MODELS` setting + note below | waiting on 1 |
 | 3 | **Page pipeline**: per-page extraction, OCR only where needed, progress, retries, resumable, 50-page cap | `ingest_jobs` / `ingest_pages` (migration `20261207130000`), `/api/ingest/*`, `pageExtractor.ts`, `ingestService.ts` | built (model-agnostic); needs an end-to-end test against Supabase |
 | 4 | **Review screen**: page image beside its text, uncertain words highlighted, editable before the course is created | `/ingest/:jobId/review` | designed (below) |
@@ -33,26 +33,44 @@ because handouts are copyrighted and notes are personal.
 | `handwritten-messy` | Fast lecture notes, cursive, crossed-out words | 4 |
 | `mixed` | Diagrams, tables, equations, chemical formulae | 2 |
 
-For each image `page1.jpg`, add `page1.txt` with the correct text, typed by
-hand, so accuracy can be measured. Without a `.txt` the model outputs are still
-saved side by side for eyeballing.
+Files can be phone photos (`.jpg`, `.png`, `.webp`) or PDFs, as they are: the
+benchmark prepares every page exactly as the app sends it (JPEG, at most
+1600 px on the long side). PDF pages that already have a text layer are
+skipped, because the app reads those without OCR.
 
-PDF pages: export them as images first (any PDF viewer, or
-`pdftoppm -r 150 -jpeg file.pdf out`), because the pipeline sends images.
+**Correct text.** Accuracy needs the correct text of each page, in
+`<page>.txt` next to it (for a PDF, `<file>-p<N>.txt`). Rather than typing it,
+let a strong model draft it and correct the draft:
 
-### Candidates
+```bash
+npx tsx scripts/ocr-benchmark/run.mts --draft-truth openrouter:anthropic/claude-haiku-5.5
+```
 
-| Id | Model | Route | Why it's here |
-|---|---|---|---|
-| `gemini:gemini-2.5-flash-lite` | Gemini 2.5 Flash-Lite | Google AI Studio (free tier) | Cheapest; should be enough for clean print |
-| `gemini:gemini-2.5-flash` | Gemini 2.5 Flash | Google AI Studio (free tier) | Stronger on handwriting |
-| `openrouter:google/gemini-2.5-flash-lite` | same | OpenRouter (paid, your $8) | Same model when the free tier is exhausted |
-| `openrouter:deepseek/deepseek-v4.1-flash` | DeepSeek V4.1 Flash | OpenRouter (paid) | Cheap vision model (Dec 2026); `google/gemini-2.5-flash` was withdrawn from OpenRouter |
-| `openrouter:qwen/qwen2.5-vl-72b-instruct` | Qwen2.5-VL 72B | OpenRouter (paid) | Strong open vision model, independent second opinion |
-| `mistral:mistral-ocr-latest` | Mistral OCR | Mistral API (needs `MISTRAL_API_KEY`) | Dedicated OCR model; strong handwriting claims |
+This writes `<page>.draft.txt` for every page without a `.txt`. Read each
+draft against the page, fix every mistake, then rename it to `.txt`. The
+drafting model gets a small head start on those pages, so draft with a model
+you are not about to choose by default, or draft with two and compare.
 
-Model ids on OpenRouter change; edit the list in `scripts/ocr-benchmark/run.mts`
-or pass `--models`.
+### Candidates (Dec 2026)
+
+| Id | Route | Why it's here |
+|---|---|---|
+| `gemini:gemini-2.5-flash` | Google AI Studio | The app's current default: the baseline |
+| `gemini:gemini-3.5-flash-lite` | Google AI Studio | Newer, cheaper tier |
+| `gemini:gemini-3.5-flash` | Google AI Studio | Newer Flash |
+| `gemini:gemini-3.8-flash` | Google AI Studio | Newest Flash; on our key it returned "quota exceeded" (likely not in the free tier) and earlier "high demand" |
+| `openrouter:google/gemini-2.5-flash-lite` | OpenRouter (paid) | The app's current paid fallback |
+| `openrouter:qwen/qwen3-vl-30b-a3b-instruct` | OpenRouter (paid) | Qwen vision models are strong at OCR; independent second opinion |
+| `openrouter:mistralai/mistral-small-2603` | OpenRouter (paid) | Mistral's vision model (no separate Mistral key needed) |
+| `openrouter:anthropic/claude-haiku-5.5` | OpenRouter (paid) | Strong reader; good drafting model |
+| `openrouter:openai/gpt-5-mini` | OpenRouter (paid) | Can't switch reasoning off; runs with minimal reasoning |
+| `openrouter:deepseek/deepseek-v4.1-flash` | OpenRouter (paid) | Cheapest list price, but billed ~3.5× list in testing (routed to a pricier host) |
+
+`mistral:mistral-ocr-latest` (Mistral's dedicated OCR API) can be added with
+`--models` once `MISTRAL_API_KEY` is set.
+
+All candidates cost under $1 per 1,000 pages, so cost barely separates them:
+**accuracy, especially on handwriting, decides.**
 
 ### Measured
 
@@ -61,26 +79,51 @@ or pass `--models`.
   excellent for print, < 8 % is good for handwriting.
 - **Uncertain markers**: how often the model wrote `[?word]` / `[illegible]`
   instead of guessing (honesty matters more than a lucky guess).
-- **Latency** per page and **cost** per page (from the API's usage data).
+- **Worst page** CER: one unusable page matters more than a good average.
+- **Latency** per page and **cost** per 1,000 pages, both as billed (Google's
+  free tier is $0) and at list price.
 
 ### Run
 
 ```bash
-# 1. put images (+ .txt) in benchmark/samples/<category>/
-# 2. keys come from .env (GEMINI_API_KEY, OPENROUTER_API_KEY, MISTRAL_API_KEY optional)
+# 1. put files (+ .txt) in benchmark/samples/<category>/
+# 2. keys come from .env (GEMINI_API_KEY, OPENROUTER_API_KEY; MISTRAL_API_KEY optional)
 npx tsx scripts/ocr-benchmark/run.mts
-# options: --models gemini:gemini-2.5-flash,openrouter:google/gemini-2.5-flash-lite
-#          --samples benchmark/samples --concurrency 2
+# options: --models a,b  --concurrency 3  --limit 5  --samples DIR  --out DIR
 ```
 
-Writes `benchmark/results/<timestamp>/report.md` (tables per category) and
-`outputs/<model>/<category>/<page>.txt` for side-by-side reading. A 20-page run
-across all candidates costs well under $0.10.
+Writes `benchmark/results/<timestamp>/report.md`: tables per category and the
+recommended pick (see the decision rule), `outputs/<model>/<category>/<page>.txt`
+for side-by-side reading, and `pages/` with exactly the images the models saw.
+Free-tier rate limits are waited out and retried rather than counted as
+failures. Benchmark calls are not written to the usage log.
+
+### Smoke test (Dec 2026, synthetic pages)
+
+Four generated pages with known text (a skewed, speckled typed handout, the same
+page as an image-only PDF, and two pages in handwriting-style fonts on lined
+paper) confirmed that every candidate runs end to end. Nine of ten read them
+perfectly; Gemini 3.8 Flash hit "quota exceeded". The pages are too easy to
+separate the models, so the decision needs the real sample set.
+
+It also surfaced three fixes, now in `OcrService.ts`:
+
+- Gemini 3+ rejects `thinkingBudget: 0`; it takes `thinkingLevel` ("minimal",
+  or "low" where minimal isn't offered).
+- OpenAI GPT-5 models can't switch reasoning off; the request retries with
+  minimal reasoning.
+- The prompt asked for formulae in LaTeX, but the course reader doesn't render
+  LaTeX, so students would have seen `$\text{H2SO4}$`. Formulae and simple
+  equations are now plain text; LaTeX is kept only for maths that can't be
+  written that way.
 
 ## 2. Decision rule
 
 1. For each category, take the cheapest model whose average CER is within
-   1 point of the best model. Free-tier Gemini wins ties.
+   1 point of the best model, among models that read every page. Cost is what
+   was billed where known, else list price. Free-tier Gemini wins ties. The
+   report applies this rule twice: overall, and among paid models for the
+   fallback.
 2. If handwriting needs a different model than print, keep two entries:
    `OCR_MODELS` (default chain) and `OCR_MODELS_HANDWRITTEN` (used when the
    student ticks "Handwritten notes" on upload).

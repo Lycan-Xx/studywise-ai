@@ -83,7 +83,8 @@ export function buildOcrPrompt(opts: OcrOptions = {}): string {
     "- If a word or passage cannot be read at all, write [illegible]. Never invent text to fill a gap.",
     "- Skip page furniture: running headers/footers, page numbers, watermarks, stamps, punch holes.",
     "- Diagrams: write [diagram: short description] and transcribe any labels in it.",
-    "- Equations and formulae: write them in LaTeX between $ signs.",
+    "- Chemical formulae and simple equations: plain text as written, e.g. H2SO4, CO2, pH = -log[H+], x^2 + 3x = 0. The text is shown as plain Markdown, so do not wrap these in $ signs or LaTeX.",
+    "- Only maths that cannot be written in plain text (fractions, integrals, matrices): LaTeX between $ signs.",
     "- Crossed-out text: leave it out.",
     "- If the page has no text, output exactly: [blank page]",
     "",
@@ -161,25 +162,43 @@ function requireKey(name: string): string {
   return key;
 }
 
+/**
+ * OCR needs no reasoning; thinking only adds latency and (billed) tokens.
+ * Gemini 2.x switches it off with a zero budget; Gemini 3+ rejects that and
+ * takes a level instead, the lowest of which differs per model.
+ * (Flash-Lite 2.x thinks only when asked; Pro cannot switch it off.)
+ */
+function geminiThinking(model: string, level: "minimal" | "low"): Record<string, unknown> | undefined {
+  if (/^gemini-([3-9]|\d{2})/.test(model)) return { thinkingLevel: level };
+  if (/flash/.test(model)) return { thinkingBudget: 0 };
+  return undefined;
+}
+
 async function ocrGemini(model: string, image: OcrImage, prompt: string, timeoutMs: number): Promise<RawOcr> {
   const key = requireKey("GEMINI_API_KEY");
-  const generationConfig: Record<string, unknown> = { temperature: 0, maxOutputTokens: 8192 };
-  // OCR needs no reasoning; thinking only adds latency and tokens.
-  // (Flash-Lite thinks only when asked; Pro cannot switch it off.)
-  if (/flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
-
-  const data = await fetchJson(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        contents: [{ parts: [{ inline_data: { mime_type: image.mimeType, data: image.base64 } }, { text: prompt }] }],
-        generationConfig,
-      }),
-    },
-    timeoutMs
-  );
+  const request = (level: "minimal" | "low") => {
+    const thinkingConfig = geminiThinking(model, level);
+    return fetchJson(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          contents: [{ parts: [{ inline_data: { mime_type: image.mimeType, data: image.base64 } }, { text: prompt }] }],
+          generationConfig: { temperature: 0, maxOutputTokens: 8192, ...(thinkingConfig ? { thinkingConfig } : {}) },
+        }),
+      },
+      timeoutMs
+    );
+  };
+  let data: any;
+  try {
+    data = await request("minimal");
+  } catch (err: any) {
+    // Some Gemini 3 models don't offer the "minimal" level
+    if (!/thinking level/i.test(String(err?.message))) throw err;
+    data = await request("low");
+  }
 
   const candidate = data?.candidates?.[0];
   const text = (candidate?.content?.parts || []).map((p: any) => p?.text || "").join("");
@@ -187,14 +206,32 @@ async function ocrGemini(model: string, image: OcrImage, prompt: string, timeout
     // RECITATION / SAFETY: another model may succeed
     throw new OcrError(`Gemini stopped: ${candidate.finishReason}`, true);
   }
+  const usage = data?.usageMetadata;
   return {
     text,
-    inputTokens: data?.usageMetadata?.promptTokenCount,
-    outputTokens: data?.usageMetadata?.candidatesTokenCount,
+    inputTokens: usage?.promptTokenCount,
+    // Thinking tokens are billed as output
+    outputTokens: usage ? (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0) : undefined,
   };
 }
 
 async function ocrOpenRouter(model: string, image: OcrImage, prompt: string, timeoutMs: number): Promise<RawOcr> {
+  try {
+    return await openRouterRequest(model, image, prompt, timeoutMs, { enabled: false });
+  } catch (err: any) {
+    // Some models (e.g. OpenAI's GPT-5 family) can't switch reasoning off: use the least
+    if (!/reasoning is mandatory|cannot be disabled/i.test(String(err?.message))) throw err;
+    return openRouterRequest(model, image, prompt, timeoutMs, { effort: "minimal" });
+  }
+}
+
+async function openRouterRequest(
+  model: string,
+  image: OcrImage,
+  prompt: string,
+  timeoutMs: number,
+  reasoning: Record<string, unknown>
+): Promise<RawOcr> {
   const key = requireKey("OPENROUTER_API_KEY");
   const data = await fetchJson(
     "https://openrouter.ai/api/v1/chat/completions",
@@ -210,7 +247,7 @@ async function ocrOpenRouter(model: string, image: OcrImage, prompt: string, tim
         model,
         temperature: 0,
         max_tokens: 8192,
-        reasoning: { enabled: false },
+        reasoning,
         usage: { include: true },
         messages: [
           {
