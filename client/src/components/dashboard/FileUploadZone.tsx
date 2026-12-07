@@ -1,99 +1,135 @@
-import { useCallback, useState } from 'react';
-import { Upload, FileText, FileType, File as FileIcon } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
+import { FileText, Upload, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+
+const ACCEPTED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md'];
+const MAX_BYTES = 20 * 1024 * 1024; // 20 MB
 
 interface FileUploadZoneProps {
+  file: File | null;
   onFileSelect: (file: File) => void;
+  onClear: () => void;
+  onInvalidFile: (message: string) => void;
+  onPreview?: () => void;
   disabled?: boolean;
 }
 
-export function FileUploadZone({ onFileSelect, disabled }: FileUploadZoneProps) {
-  const [isDragging, setIsDragging] = useState(false);
-
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    
-    if (disabled) return;
-    
-    const file = e.dataTransfer.files[0];
-    if (file && isValidFile(file)) {
-      onFileSelect(file);
-    }
-  }, [onFileSelect, disabled]);
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    if (!disabled) setIsDragging(true);
-  }, [disabled]);
-
-  const handleDragLeave = useCallback(() => {
-    setIsDragging(false);
-  }, []);
-
-  const handleFileInput = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && isValidFile(file)) {
-      onFileSelect(file);
-    }
-  }, [onFileSelect]);
-
-  return (
-    <div
-      onDrop={handleDrop}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      className={`
-        relative border-2 border-dashed rounded-lg p-12 text-center transition-all
-        ${isDragging ? 'border-primary bg-primary/5' : 'border-studywise-gray-300'}
-        ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-primary hover:bg-studywise-gray-50'}
-      `}
-    >
-      <input
-        type="file"
-        accept=".pdf,.docx,.doc,.txt,.md"
-        onChange={handleFileInput}
-        disabled={disabled}
-        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-        id="file-upload"
-      />
-      
-      <div className="flex flex-col items-center gap-4">
-        <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center">
-          <Upload className="w-8 h-8 text-primary" />
-        </div>
-        
-        <div>
-          <p className="text-lg font-semibold text-studywise-gray-900 mb-1">
-            Drop your file here or click to browse
-          </p>
-          <p className="text-sm text-studywise-gray-600">
-            Supports PDF, DOCX, TXT, and Markdown files
-          </p>
-        </div>
-        
-        <div className="flex gap-4 text-studywise-gray-500">
-          <FileIcon className="w-5 h-5" />
-          <FileText className="w-5 h-5" />
-          <FileType className="w-5 h-5" />
-        </div>
-      </div>
-    </div>
-  );
+function validate(file: File): string | null {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.doc')) {
+    return 'Old Word (.doc) files aren\'t supported. Save it as .docx or PDF and try again.';
+  }
+  if (!ACCEPTED_EXTENSIONS.some((ext) => name.endsWith(ext))) {
+    return 'That file type isn\'t supported. Use a PDF, DOCX, TXT or Markdown file.';
+  }
+  if (file.size > MAX_BYTES) {
+    return 'That file is over 20 MB. Try splitting it into smaller documents.';
+  }
+  if (file.size === 0) {
+    return 'That file is empty.';
+  }
+  return null;
 }
 
-function isValidFile(file: File): boolean {
-  const validTypes = [
-    'application/pdf',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'application/msword',
-    'text/plain',
-    'text/markdown',
-  ];
-  
-  const validExtensions = ['.pdf', '.docx', '.doc', '.txt', '.md'];
-  const hasValidExtension = validExtensions.some(ext => 
-    file.name.toLowerCase().endsWith(ext)
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function FileUploadZone({ file, onFileSelect, onClear, onInvalidFile, onPreview, disabled }: FileUploadZoneProps) {
+  const [isDragging, setIsDragging] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const accept = useCallback(
+    (picked: File | undefined) => {
+      if (!picked) return;
+      const problem = validate(picked);
+      if (problem) onInvalidFile(problem);
+      else onFileSelect(picked);
+    },
+    [onFileSelect, onInvalidFile]
   );
-  
-  return validTypes.includes(file.type) || hasValidExtension;
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (!disabled) accept(e.dataTransfer.files[0]);
+  };
+
+  const hiddenInput = (
+    <input
+      ref={inputRef}
+      type="file"
+      accept={ACCEPTED_EXTENSIONS.join(',')}
+      onChange={(e) => {
+        accept(e.target.files?.[0]);
+        e.target.value = ''; // allow re-picking the same file
+      }}
+      disabled={disabled}
+      className="sr-only"
+      id="file-upload"
+    />
+  );
+
+  if (file) {
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-studywise-gray-200 bg-white p-4">
+        {hiddenInput}
+        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary/10">
+          <FileText className="h-5 w-5 text-primary" aria-hidden="true" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium text-studywise-gray-900">{file.name}</p>
+          <p className="text-sm text-studywise-gray-500">{formatSize(file.size)}</p>
+        </div>
+        <div className="flex items-center gap-1">
+          {onPreview && (
+            <Button variant="ghost" size="sm" onClick={onPreview} disabled={disabled}>
+              Preview
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => inputRef.current?.click()} disabled={disabled}>
+            Change
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onClear}
+            disabled={disabled}
+            aria-label="Remove file"
+            className="h-9 w-9 text-studywise-gray-500"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <label
+      htmlFor="file-upload"
+      onDrop={handleDrop}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!disabled) setIsDragging(true);
+      }}
+      onDragLeave={() => setIsDragging(false)}
+      className={`flex flex-col items-center gap-3 rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors focus-within:ring-2 focus-within:ring-primary/40 ${
+        isDragging ? 'border-primary bg-primary/5' : 'border-studywise-gray-300 bg-white'
+      } ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:border-primary hover:bg-primary/[0.02]'}`}
+    >
+      {hiddenInput}
+      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10">
+        <Upload className="h-6 w-6 text-primary" aria-hidden="true" />
+      </div>
+      <div>
+        <p className="font-medium text-studywise-gray-900">
+          Drop your notes here, or <span className="text-primary underline underline-offset-2">browse</span>
+        </p>
+        <p className="mt-1 text-sm text-studywise-gray-500">PDF, DOCX, TXT or Markdown · up to 20 MB</p>
+      </div>
+    </label>
+  );
 }

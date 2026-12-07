@@ -115,8 +115,9 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       options: {
         redirectTo: `${window.location.origin}/auth?mode=signup&step=2&oauth=true`,
         queryParams: {
-          access_type: 'offline',
-          prompt: 'consent',
+          // Let the user pick an account without re-showing Google's consent
+          // screen on every sign-in ('consent' forced it each time).
+          prompt: 'select_account',
         }
       }
     })

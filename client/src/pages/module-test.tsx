@@ -23,6 +23,8 @@ interface ModuleTestProps {
 
 export default function ModuleTest({ isExam }: ModuleTestProps) {
   const { courseId, moduleId } = useParams();
+  // Return to the module the test was for, not the first module
+  const courseHref = moduleId ? `/courses/${courseId}?module=${moduleId}` : `/courses/${courseId}`;
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const { currentCourse, modules } = useCourseStore();
@@ -85,12 +87,12 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
 
   const handleBackFromPreview = () => {
     setShowPreviewModal(false);
-    setLocation(`/courses/${courseId}`);
+    setLocation(courseHref);
   };
 
   const handleBackFromTest = () => {
     setShowTestTaking(false);
-    setLocation(`/courses/${courseId}`);
+    setLocation(courseHref);
   };
 
   const handleTestSubmit = async (answers: Record<string, string>, timeSpent: number) => {
@@ -145,7 +147,7 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
             </Button>
             <Button
               variant="outline"
-              onClick={() => setLocation(`/courses/${courseId}`)}
+              onClick={() => setLocation(courseHref)}
               className="w-full"
             >
               Back to Course
@@ -175,7 +177,7 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
       <div className="text-center">
         <p className="text-studywise-gray-600">No test data available</p>
         <Button
-          onClick={() => setLocation(`/courses/${courseId}`)}
+          onClick={() => setLocation(courseHref)}
           className="mt-4"
         >
           Back to Course

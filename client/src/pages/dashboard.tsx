@@ -1,240 +1,240 @@
 import { useState } from 'react';
-import { useLocation } from 'wouter';
-import { FileUploadZone } from '../components/dashboard/FileUploadZone';
-import { GenerationLoadingOverlay } from '../components/dashboard/GenerationLoadingOverlay';
-import { useCourseStore } from '../stores/useCourseStore';
-import { Button } from '../components/ui/button';
+import { Link, useLocation } from 'wouter';
+import { ArrowRight, BookOpen, FileUp, ListChecks, Loader2, Plus } from 'lucide-react';
+import { FileUploadZone } from '@/components/dashboard/FileUploadZone';
+import { GenerationLoadingOverlay } from '@/components/dashboard/GenerationLoadingOverlay';
+import { CourseCard, CourseCardSkeleton } from '@/components/course/CourseCard';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useAuth } from '@/contexts/AuthContext';
+import { useCourseStore } from '@/stores/useCourseStore';
+import { useCoursesWithProgress } from '@/hooks/use-courses-with-progress';
+import { DocumentProcessor } from '@/utils/documentProcessor';
+
+const MAX_CONTEXT = 500;
+const PREVIEW_CHARS = 5000;
+
+function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 12) return 'Good morning';
+  if (h < 18) return 'Good afternoon';
+  return 'Good evening';
+}
 
 export default function Dashboard() {
   const [, setLocation] = useLocation();
-  const { generateCourse, isGenerating, generationError } = useCourseStore();
-  
+  const { user } = useAuth();
+  const { generateCourse, isGenerating, generationStage, generationError, setGenerationError } = useCourseStore();
+  const { courses, loading: coursesLoading, error: coursesError, reload } = useCoursesWithProgress();
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [context, setContext] = useState('');
+  const [showContext, setShowContext] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showPreview, setShowPreview] = useState(false);
-  const [previewContent, setPreviewContent] = useState('');
+  const [preview, setPreview] = useState<{ open: boolean; loading: boolean; text: string }>({
+    open: false,
+    loading: false,
+    text: '',
+  });
+
+  const firstName = (user?.user_metadata?.full_name || user?.user_metadata?.name || '').split(' ')[0];
+  const shownError = error || generationError;
 
   const handleFileSelect = (file: File) => {
     setSelectedFile(file);
     setError(null);
+    setGenerationError(null);
   };
 
-  const handlePreviewFile = async () => {
+  const handlePreview = async () => {
     if (!selectedFile) return;
-    
+    setPreview({ open: true, loading: true, text: '' });
     try {
-      const content = await extractFileContent(selectedFile);
-      setPreviewContent(content);
-      setShowPreview(true);
+      // Same extraction the course generator uses, so the preview shows exactly what will be sent
+      const { text } = await DocumentProcessor.processFile(selectedFile);
+      setPreview({ open: true, loading: false, text });
     } catch (err) {
-      setError('Failed to preview file');
+      setPreview({ open: false, loading: false, text: '' });
+      setError(err instanceof Error ? err.message : 'Could not read this file.');
     }
   };
 
-  const extractFileContent = async (file: File): Promise<string> => {
-    const fileType = getFileType(file.name);
-    
-    if (fileType === 'txt' || fileType === 'md') {
-      return await file.text();
-    }
-    
-    if (fileType === 'pdf') {
-      const pdfjsLib = await import('pdfjs-dist');
-      // Configure PDF.js worker before calling getDocument()
-      pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-      const arrayBuffer = await file.arrayBuffer();
-      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-      
-      let text = '';
-      for (let i = 1; i <= pdf.numPages; i++) {
-        const page = await pdf.getPage(i);
-        const content = await page.getTextContent();
-        text += content.items.map((item: any) => item.str).join(' ') + '\n';
-      }
-      return text;
-    }
-    
-    if (fileType === 'docx') {
-      const mammoth = await import('mammoth');
-      const arrayBuffer = await file.arrayBuffer();
-      const result = await mammoth.extractRawText({ arrayBuffer });
-      return result.value;
-    }
-    
-    throw new Error('Unsupported file type');
-  };
-
-  const getFileType = (filename: string): 'pdf' | 'docx' | 'txt' | 'md' => {
-    const ext = filename.split('.').pop()?.toLowerCase();
-    if (ext === 'pdf') return 'pdf';
-    if (ext === 'docx' || ext === 'doc') return 'docx';
-    if (ext === 'md' || ext === 'markdown') return 'md';
-    return 'txt';
-  };
-
-  const handleGenerateCourse = async () => {
-    if (!selectedFile) {
-      setError('Please select a file first');
-      return;
-    }
-
+  const handleGenerate = async () => {
+    if (!selectedFile) return;
+    setError(null);
     try {
-      const course = await generateCourse(selectedFile, context || undefined);
-      
-      // Navigate to course view
+      const course = await generateCourse(selectedFile, context.trim() || undefined);
       setLocation(`/courses/${course.id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate course');
+    } catch {
+      // generationError from the store is shown below
     }
   };
-
-  const characterCount = context.length;
-  const maxCharacters = 500;
 
   return (
-    <div className="min-h-screen bg-studywise-gray-50">
-      <div className="max-w-4xl mx-auto px-4 py-12">
-        <div className="text-center mb-12">
-          <h1 className="text-3xl font-bold text-studywise-gray-900 mb-2">
-            Create a New Course
-          </h1>
-          <p className="text-studywise-gray-600">
-            Upload your study material and let AI organize it into modules
-          </p>
-        </div>
+    <div className="mx-auto max-w-3xl">
+      <header className="mb-8">
+        <h1 className="text-2xl font-semibold text-studywise-gray-900">
+          {greeting()}{firstName ? `, ${firstName}` : ''}
+        </h1>
+        <p className="mt-1 text-studywise-gray-600">Turn your notes into a course you can test yourself on.</p>
+      </header>
 
-        <div className="space-y-6">
-          {/* File Upload Zone */}
-          <FileUploadZone 
-            onFileSelect={handleFileSelect}
-            disabled={isGenerating}
-          />
+      {/* Create a course */}
+      <section aria-labelledby="create-heading" className="space-y-3">
+        <h2 id="create-heading" className="sr-only">Create a course</h2>
 
-          {/* Selected File Display */}
-          {selectedFile && (
-            <div className="bg-white border border-studywise-gray-200 rounded-lg p-4">
-              <div className="flex items-center justify-between">
-                <div className="flex-1">
-                  <p className="font-medium text-studywise-gray-900">
-                    {selectedFile.name}
-                  </p>
-                  <p className="text-sm text-studywise-gray-500">
-                    {(selectedFile.size / 1024).toFixed(2)} KB
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handlePreviewFile}
-                    disabled={isGenerating}
-                  >
-                    Preview
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setSelectedFile(null)}
-                    disabled={isGenerating}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
+        <FileUploadZone
+          file={selectedFile}
+          onFileSelect={handleFileSelect}
+          onClear={() => setSelectedFile(null)}
+          onInvalidFile={(msg) => setError(msg)}
+          onPreview={handlePreview}
+          disabled={isGenerating}
+        />
 
-          {/* Context Input */}
-          <div className="bg-white border border-studywise-gray-200 rounded-lg p-6">
-            <label className="block mb-2">
-              <span className="text-sm font-medium text-studywise-gray-900">
-                Additional Context (Optional)
-              </span>
-              <p className="text-xs text-studywise-gray-500 mt-1 mb-3">
-                Help AI understand your content better by providing context
-              </p>
+        {showContext ? (
+          <div className="rounded-xl border border-studywise-gray-200 bg-white p-4">
+            <label htmlFor="course-context" className="text-sm font-medium text-studywise-gray-900">
+              Context <span className="font-normal text-studywise-gray-500">(optional)</span>
             </label>
-            
             <textarea
+              id="course-context"
               value={context}
               onChange={(e) => setContext(e.target.value)}
-              placeholder="e.g., This is a biology textbook chapter about cell structure..."
+              placeholder="e.g. Second-year biology, chapter on cell structure"
               disabled={isGenerating}
-              maxLength={maxCharacters}
-              className="w-full px-4 py-3 border border-studywise-gray-300 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent disabled:opacity-50"
-              rows={4}
+              maxLength={MAX_CONTEXT}
+              rows={2}
+              autoFocus
+              className="mt-2 w-full resize-none rounded-lg border border-studywise-gray-300 px-3 py-2 text-sm focus:border-transparent focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
             />
-            
-            <div className="flex justify-end mt-2">
-              <span className={`text-xs ${characterCount > maxCharacters * 0.9 ? 'text-orange-600' : 'text-studywise-gray-500'}`}>
-                {characterCount} / {maxCharacters}
-              </span>
-            </div>
+            <p className="mt-1 text-right text-xs text-studywise-gray-400">
+              {context.length}/{MAX_CONTEXT}
+            </p>
           </div>
+        ) : null}
 
-          {/* Error Display */}
-          {(error || generationError) && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-              <p className="text-sm text-red-800">
-                {error || generationError}
-              </p>
-            </div>
+        {shownError && (
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {shownError}
+          </p>
+        )}
+
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {!showContext ? (
+            <button
+              type="button"
+              onClick={() => setShowContext(true)}
+              disabled={isGenerating}
+              className="inline-flex items-center gap-1.5 self-start text-sm text-studywise-gray-600 hover:text-studywise-gray-900 disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add context (optional)
+            </button>
+          ) : (
+            <span />
           )}
-
-          {/* Generate Button */}
-          <Button
-            onClick={handleGenerateCourse}
-            disabled={!selectedFile || isGenerating}
-            className="w-full py-6 text-lg"
-            size="lg"
-          >
-            {isGenerating ? 'Generating...' : 'Generate Course'}
+          <Button onClick={handleGenerate} disabled={!selectedFile || isGenerating} className="gap-2">
+            {isGenerating ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                Creating…
+              </>
+            ) : (
+              <>
+                Create course
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </>
+            )}
           </Button>
         </div>
+      </section>
 
-        {/* Info Section */}
-        <div className="mt-12 text-center text-sm text-studywise-gray-500">
-          <p>
-            AI will analyze your document and organize it into study modules.
-            <br />
-            You can then take tests on individual modules to reinforce learning.
+      {/* Continue studying / getting started */}
+      <section aria-labelledby="recent-heading" className="mt-12">
+        {coursesLoading ? (
+          <>
+            <h2 id="recent-heading" className="mb-4 text-sm font-medium text-studywise-gray-500">
+              Continue studying
+            </h2>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <CourseCardSkeleton />
+              <CourseCardSkeleton />
+              <CourseCardSkeleton />
+            </div>
+          </>
+        ) : coursesError ? (
+          <p className="text-sm text-studywise-gray-500">
+            {coursesError}{' '}
+            <button onClick={reload} className="text-primary underline underline-offset-2">
+              Try again
+            </button>
           </p>
-        </div>
-      </div>
+        ) : courses.length > 0 ? (
+          <>
+            <div className="mb-4 flex items-baseline justify-between">
+              <h2 id="recent-heading" className="text-sm font-medium text-studywise-gray-500">
+                Continue studying
+              </h2>
+              <Link href="/library" className="text-sm text-primary hover:underline underline-offset-2">
+                View all{courses.length > 3 ? ` (${courses.length})` : ''}
+              </Link>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {courses.slice(0, 3).map((c) => (
+                <CourseCard key={c.id} course={c} />
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <h2 id="recent-heading" className="mb-4 text-sm font-medium text-studywise-gray-500">
+              How it works
+            </h2>
+            <ol className="grid gap-4 sm:grid-cols-3">
+              {[
+                { icon: FileUp, title: 'Upload your notes', text: 'A PDF, Word doc or text file.' },
+                { icon: BookOpen, title: 'Read by module', text: 'We split it into short, focused modules.' },
+                { icon: ListChecks, title: 'Test yourself', text: 'Quiz each module and track your scores.' },
+              ].map(({ icon: Icon, title, text }, i) => (
+                <li key={title} className="rounded-xl border border-studywise-gray-200 bg-white p-5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-studywise-gray-400">{i + 1}</span>
+                    <Icon className="h-4 w-4 text-primary" aria-hidden="true" />
+                  </div>
+                  <p className="mt-3 font-medium text-studywise-gray-900">{title}</p>
+                  <p className="mt-1 text-sm text-studywise-gray-500">{text}</p>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+      </section>
 
-      {/* Loading Overlay */}
-      <GenerationLoadingOverlay isOpen={isGenerating} />
+      <GenerationLoadingOverlay isOpen={isGenerating} stage={generationStage} fileName={selectedFile?.name} />
 
-      {/* Preview Modal */}
-      {showPreview && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg max-w-4xl w-full max-h-[80vh] flex flex-col">
-            <div className="flex items-center justify-between p-6 border-b">
-              <h3 className="text-xl font-semibold text-studywise-gray-900">
-                File Preview
-              </h3>
-              <button
-                onClick={() => setShowPreview(false)}
-                className="text-studywise-gray-500 hover:text-studywise-gray-700"
-              >
-                ✕
-              </button>
+      <Dialog open={preview.open} onOpenChange={(open) => setPreview((p) => ({ ...p, open }))}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="truncate pr-6">{selectedFile?.name ?? 'Preview'}</DialogTitle>
+          </DialogHeader>
+          {preview.loading ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-sm text-studywise-gray-500">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              Reading file…
             </div>
-            <div className="flex-1 overflow-y-auto p-6">
-              <pre className="whitespace-pre-wrap text-sm text-studywise-gray-700 font-mono">
-                {previewContent.substring(0, 5000)}
-                {previewContent.length > 5000 && '\n\n... (content truncated for preview)'}
-              </pre>
+          ) : (
+            <div className="max-h-[60vh] overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-studywise-gray-700">
+              {preview.text.slice(0, PREVIEW_CHARS)}
+              {preview.text.length > PREVIEW_CHARS && (
+                <p className="mt-4 text-xs text-studywise-gray-400">
+                  Showing the first {PREVIEW_CHARS.toLocaleString()} of {preview.text.length.toLocaleString()} characters.
+                </p>
+              )}
             </div>
-            <div className="p-6 border-t">
-              <Button onClick={() => setShowPreview(false)} className="w-full">
-                Close Preview
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
