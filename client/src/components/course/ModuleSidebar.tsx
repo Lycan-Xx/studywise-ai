@@ -1,90 +1,104 @@
-import { BookOpen, CheckCircle2, ChevronLeft } from 'lucide-react';
-import { useLocation } from 'wouter';
-import { useCourseStore, type Course, type Module } from '../../stores/useCourseStore';
+import { CheckCircle2, ChevronLeft, GraduationCap } from 'lucide-react';
+import { Link } from 'wouter';
+import type { Course, Module } from '../../stores/useCourseStore';
+import { scoreTone } from '@/lib/format';
+
+export interface ModuleScore {
+  attempts: number;
+  average: number;
+}
 
 interface ModuleSidebarProps {
   course: Course;
   modules: Module[];
-  currentModule: Module;
+  currentModuleId: string;
+  scores: Record<string, ModuleScore>;
+  onSelect: (moduleId: string) => void;
+  onTakeExam: () => void;
 }
 
-export function ModuleSidebar({ course, modules, currentModule }: ModuleSidebarProps) {
-  const { selectModule } = useCourseStore();
-  const [, setLocation] = useLocation();
+/** Module navigation. Rendered as a fixed column on desktop and inside a sheet on mobile. */
+export function ModuleSidebar({ course, modules, currentModuleId, scores, onSelect, onTakeExam }: ModuleSidebarProps) {
+  const testedCount = modules.filter((m) => scores[m.id]?.attempts > 0).length;
 
   return (
-    <div className="w-80 bg-white border-r border-studywise-gray-200 flex flex-col h-full">
-      {/* Navigation Back */}
-      <div className="p-4 border-b border-studywise-gray-100">
-        <button 
-          onClick={() => setLocation('/library')}
-          className="flex items-center gap-2 text-sm text-studywise-gray-500 hover:text-primary transition-colors"
+    <div className="flex h-full flex-col bg-white">
+      <div className="border-b border-studywise-gray-100 p-4">
+        <Link
+          href="/library"
+          className="inline-flex items-center gap-1.5 text-sm text-studywise-gray-500 transition-colors hover:text-primary"
         >
-          <ChevronLeft className="w-4 h-4" />
-          Back to Library
-        </button>
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          Library
+        </Link>
+        <h2 className="mt-3 font-semibold leading-snug text-studywise-gray-900 line-clamp-2" title={course.title}>
+          {course.title}
+        </h2>
+        <p className="mt-1 text-sm text-studywise-gray-500">
+          {testedCount} of {modules.length} {modules.length === 1 ? 'module' : 'modules'} tested
+        </p>
       </div>
 
-      {/* Course Header */}
-      <div className="p-6 border-b border-studywise-gray-200">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-            <BookOpen className="w-5 h-5 text-primary" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h2 className="font-semibold text-studywise-gray-900 truncate">
-              {course.title}
-            </h2>
-            <p className="text-sm text-studywise-gray-500 mt-1">
-              {modules.length} {modules.length === 1 ? 'module' : 'modules'}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Module List */}
-      <div className="flex-1 overflow-y-auto">
-        <nav className="p-4 space-y-1">
-          {modules.map((module) => {
-            const isActive = module.id === currentModule.id;
-            
+      <nav className="flex-1 overflow-y-auto p-3" aria-label="Modules">
+        <ol className="space-y-0.5">
+          {modules.map((module, i) => {
+            const isActive = module.id === currentModuleId;
+            const score = scores[module.id];
+            const tested = score?.attempts > 0;
             return (
-              <button
-                key={module.id}
-                onClick={() => selectModule(module.id)}
-                className={`
-                  w-full text-left px-4 py-3 rounded-lg transition-colors
-                  ${isActive 
-                    ? 'bg-primary/10 text-primary font-medium' 
-                    : 'text-studywise-gray-700 hover:bg-studywise-gray-50'
-                  }
-                `}
-              >
-                <div className="flex items-start gap-3">
-                  <span className={`
-                    text-xs font-semibold mt-0.5 flex-shrink-0
-                    ${isActive ? 'text-primary' : 'text-studywise-gray-400'}
-                  `}>
-                    {module.module_order}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <p className="truncate">{module.title}</p>
-                    {module.estimated_read_time && (
-                      <p className="text-xs text-studywise-gray-500 mt-1">
-                        ~{module.estimated_read_time} min read
-                      </p>
+              <li key={module.id}>
+                <button
+                  onClick={() => onSelect(module.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
+                    isActive ? 'bg-primary/10' : 'hover:bg-studywise-gray-50'
+                  }`}
+                >
+                  <span className="mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center">
+                    {tested ? (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-500" aria-label="Tested" />
+                    ) : (
+                      <span className={`text-xs font-semibold ${isActive ? 'text-primary' : 'text-studywise-gray-400'}`}>
+                        {i + 1}
+                      </span>
                     )}
-                  </div>
-                </div>
-              </button>
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={`block text-sm line-clamp-2 ${
+                        isActive ? 'font-medium text-primary' : 'text-studywise-gray-700'
+                      }`}
+                    >
+                      {module.title}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-studywise-gray-500">
+                      {module.estimated_read_time ? `${module.estimated_read_time} min read` : null}
+                      {tested && (
+                        <>
+                          {module.estimated_read_time ? ' · ' : ''}
+                          <span className={scoreTone(score.average)}>{Math.round(score.average)}%</span>
+                        </>
+                      )}
+                    </span>
+                  </span>
+                </button>
+              </li>
             );
           })}
-        </nav>
-      </div>
+        </ol>
+      </nav>
 
-      {/* Footer Info */}
-      <div className="p-4 border-t border-studywise-gray-200 text-xs text-studywise-gray-500">
-        <p>Source: {course.source_filename}</p>
+      <div className="border-t border-studywise-gray-100 p-3">
+        <button
+          onClick={onTakeExam}
+          className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-studywise-gray-700 transition-colors hover:bg-studywise-gray-50"
+        >
+          <GraduationCap className="h-4 w-4 text-primary" aria-hidden="true" />
+          <span className="flex-1">
+            <span className="block font-medium">Final exam</span>
+            <span className="block text-xs text-studywise-gray-500">Questions from every module</span>
+          </span>
+        </button>
       </div>
     </div>
   );

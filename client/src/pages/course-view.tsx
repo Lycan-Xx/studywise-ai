@@ -1,99 +1,203 @@
-import { useEffect } from 'react';
-import { useParams, useLocation } from 'wouter';
-import { AlertTriangle, BookOpen, RefreshCw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useParams, useSearch } from 'wouter';
+import { AlertTriangle, ChevronLeft, Loader2, Menu } from 'lucide-react';
 import { useCourseStore } from '../stores/useCourseStore';
-import { ModuleSidebar } from '../components/course/ModuleSidebar';
+import { ModuleSidebar, type ModuleScore } from '../components/course/ModuleSidebar';
 import { ModuleContent } from '../components/course/ModuleContent';
 import { Button } from '../components/ui/button';
+import { Skeleton } from '../components/ui/skeleton';
+import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet';
+import { ApiService } from '../services/apiService';
+import { useToast } from '@/hooks/use-toast';
 
 export default function CourseView() {
   const { courseId } = useParams<{ courseId: string }>();
+  const search = useSearch();
   const [, setLocation] = useLocation();
-  const { 
-    currentCourse, 
-    currentModule, 
-    modules, 
-    isLoadingCourse,
-    loadCourse,
-    retryCourse 
-  } = useCourseStore();
+  const { toast } = useToast();
+  const { currentCourse, modules, isLoadingCourse, isGenerating, loadCourse, retryCourse } = useCourseStore();
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [scores, setScores] = useState<Record<string, ModuleScore>>({});
+  const [navOpen, setNavOpen] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  const load = () => {
+    if (!courseId) return;
+    setLoadFailed(false);
+    loadCourse(courseId).catch(() => setLoadFailed(true));
+    ApiService.getModulePerformance(courseId)
+      .then((rows: any[]) =>
+        setScores(
+          Object.fromEntries(
+            rows.map((r) => [r.module_id, { attempts: Number(r.total_attempts) || 0, average: Number(r.average_score) || 0 }])
+          )
+        )
+      )
+      .catch(() => setScores({})); // scores are a nice-to-have; the course still works without them
+  };
+
+  useEffect(load, [courseId]);
+
+  // The selected module lives in the URL (?module=<id>) so refresh and Back work.
+  const requestedId = new URLSearchParams(search).get('module');
+  const courseReady = !!currentCourse && currentCourse.id === courseId; // ignore a previously viewed course
+  const current = courseReady ? modules.find((m) => m.id === requestedId) ?? modules[0] : undefined;
+  const currentIndex = current ? modules.findIndex((m) => m.id === current.id) : -1;
+
+  // Start each module at the top
   useEffect(() => {
-    if (courseId) {
-      loadCourse(courseId).catch(() => {
-        setLocation('/dashboard');
-      });
-    }
-  }, [courseId]);
+    contentRef.current?.scrollTo({ top: 0 });
+  }, [current?.id]);
 
-  if (isLoadingCourse) {
+  const goToModule = (moduleId: string) => {
+    setNavOpen(false);
+    setLocation(`/courses/${courseId}?module=${moduleId}`);
+  };
+
+  const takeExam = () => {
+    setNavOpen(false);
+    setLocation(`/courses/${courseId}/exam`);
+  };
+
+  const rebuildModules = async () => {
+    if (!courseId) return;
+    try {
+      await retryCourse(courseId);
+      setLocation(`/courses/${courseId}`, { replace: true }); // old module ids no longer exist
+      toast({ title: 'Modules rebuilt' });
+    } catch {
+      toast({ title: 'Could not rebuild modules', description: 'Please try again in a minute.', variant: 'destructive' });
+    }
+  };
+
+  if (loadFailed) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <BookOpen className="w-12 h-12 text-primary animate-pulse mx-auto mb-4" />
-          <p className="text-studywise-gray-600">Loading course...</p>
+      <div className="flex min-h-[100dvh] items-center justify-center p-6">
+        <div className="max-w-sm text-center">
+          <h1 className="text-lg font-semibold text-studywise-gray-900">Couldn't open this course</h1>
+          <p className="mt-1 text-sm text-studywise-gray-500">It may have been deleted, or the connection dropped.</p>
+          <div className="mt-6 flex justify-center gap-3">
+            <Button variant="outline" onClick={() => setLocation('/library')}>Back to library</Button>
+            <Button onClick={load}>Try again</Button>
+          </div>
         </div>
       </div>
     );
   }
 
-  if (!currentCourse || !currentModule) {
+  if (isLoadingCourse || !courseReady) return <CourseSkeleton />;
+
+  if (!current) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-studywise-gray-600">Course not found</p>
-          <Button onClick={() => setLocation('/dashboard')} className="mt-4">
-            Back to Dashboard
+      <div className="flex min-h-[100dvh] items-center justify-center p-6 text-center">
+        <div>
+          <p className="text-studywise-gray-700">This course has no modules yet.</p>
+          <Button onClick={rebuildModules} disabled={isGenerating} className="mt-4 gap-2">
+            {isGenerating && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            Build modules
           </Button>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="flex h-screen bg-studywise-gray-50">
-      {/* Left Sidebar - Module Navigation */}
-      <ModuleSidebar
-        course={currentCourse}
-        modules={modules}
-        currentModule={currentModule}
-      />
+  const sidebar = (
+    <ModuleSidebar
+      course={currentCourse!}
+      modules={modules}
+      currentModuleId={current.id}
+      scores={scores}
+      onSelect={goToModule}
+      onTakeExam={takeExam}
+    />
+  );
 
-      {/* Right Content Area */}
-      <div className="flex-1 overflow-y-auto">
-        {/* Fallback Warning */}
-        {currentCourse.used_fallback && (
-          <div className="bg-amber-50 border-b border-amber-200 px-6 py-4">
-            <div className="flex items-start gap-3 max-w-4xl mx-auto">
-              <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="font-medium text-amber-900">
-                  Could not auto-generate chapters
-                </p>
-                <p className="text-sm text-amber-700 mt-1">
-                  AI parsing encountered an issue. Showing full content as a single module.
-                </p>
-                <Button 
-                  size="sm" 
-                  variant="outline" 
-                  className="mt-3 text-xs gap-2 border-amber-200 text-amber-700 hover:bg-amber-50"
-                  onClick={() => retryCourse(currentCourse.id)}
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  Try Regenerating Chapters
-                </Button>
-              </div>
+  return (
+    <div className="flex h-[100dvh] bg-studywise-gray-50">
+      {/* Desktop: fixed module column */}
+      <aside className="hidden w-80 flex-shrink-0 border-r border-studywise-gray-200 lg:block">{sidebar}</aside>
+
+      {/* Mobile: modules in a slide-out sheet */}
+      <Sheet open={navOpen} onOpenChange={setNavOpen}>
+        <SheetContent side="left" className="w-[85vw] max-w-sm p-0">
+          <SheetTitle className="sr-only">Modules</SheetTitle>
+          {sidebar}
+        </SheetContent>
+      </Sheet>
+
+      <div ref={contentRef} className="flex-1 overflow-y-auto">
+        {/* Mobile top bar */}
+        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-studywise-gray-200 bg-white/95 px-3 py-2 backdrop-blur lg:hidden">
+          <Button variant="ghost" size="icon" onClick={() => setLocation('/library')} aria-label="Back to library" className="h-9 w-9">
+            <ChevronLeft className="h-5 w-5" />
+          </Button>
+          <p className="min-w-0 flex-1 truncate text-sm font-medium text-studywise-gray-900">{currentCourse!.title}</p>
+          <Button variant="outline" size="sm" onClick={() => setNavOpen(true)} className="gap-1.5">
+            <Menu className="h-4 w-4" aria-hidden="true" />
+            {currentIndex + 1}/{modules.length}
+          </Button>
+        </div>
+
+        {currentCourse!.used_fallback && (
+          <div className="border-b border-amber-200 bg-amber-50 px-5 py-3">
+            <div className="mx-auto flex max-w-3xl flex-col gap-2 text-sm sm:flex-row sm:items-center sm:justify-between">
+              <p className="flex items-start gap-2 text-amber-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                This course was saved as a single module. Splitting it gives you shorter sections and more focused tests.
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={rebuildModules}
+                disabled={isGenerating}
+                className="flex-shrink-0 gap-2 border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+              >
+                {isGenerating && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                {isGenerating ? 'Splitting…' : 'Split into modules'}
+              </Button>
             </div>
           </div>
         )}
 
-        {/* Module Content */}
         <ModuleContent
-          course={currentCourse}
-          module={currentModule}
-          moduleIndex={modules.findIndex(m => m.id === currentModule.id)}
+          module={current}
+          moduleIndex={currentIndex}
           totalModules={modules.length}
+          score={scores[current.id]}
+          onPrevious={() => currentIndex > 0 && goToModule(modules[currentIndex - 1].id)}
+          onNext={() => currentIndex < modules.length - 1 && goToModule(modules[currentIndex + 1].id)}
+          onTakeTest={() => setLocation(`/courses/${courseId}/modules/${current.id}/test`)}
+          onTakeExam={takeExam}
         />
+      </div>
+    </div>
+  );
+}
+
+function CourseSkeleton() {
+  return (
+    <div className="flex h-[100dvh] bg-studywise-gray-50" aria-busy="true" aria-label="Loading course">
+      <aside className="hidden w-80 flex-shrink-0 border-r border-studywise-gray-200 bg-white p-4 lg:block">
+        <Skeleton className="h-4 w-16" />
+        <Skeleton className="mt-4 h-5 w-3/4" />
+        <Skeleton className="mt-2 h-4 w-1/3" />
+        <div className="mt-8 space-y-4">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-4 w-5/6" />
+          ))}
+        </div>
+      </aside>
+      <div className="flex-1 px-5 py-10 sm:px-8">
+        <div className="mx-auto max-w-3xl">
+          <Skeleton className="h-4 w-32" />
+          <Skeleton className="mt-3 h-8 w-2/3" />
+          <div className="mt-10 space-y-3">
+            {[100, 95, 98, 80, 100, 92, 60].map((w, i) => (
+              <Skeleton key={i} className="h-4" style={{ width: `${w}%` }} />
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
