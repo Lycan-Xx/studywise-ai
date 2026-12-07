@@ -4,6 +4,11 @@ import "../config.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { createHash } from "crypto";
 import { nanoid } from "nanoid";
+import {
+  splitIntoSections,
+  type HeadingHint,
+  type HeadingDetectionMethod,
+} from "./moduleSplitter.js";
 
 interface GenerateQuestionsOptions {
   content: string;
@@ -1167,12 +1172,21 @@ Rules for conceptExplanations:
     };
   }
 
+  /**
+   * Split a document into study modules.
+   *
+   * The split itself is deterministic (see moduleSplitter.ts): every character
+   * of the input lands in exactly one module. The AI is only asked to name
+   * sections that have no heading, using a short excerpt of each, so output is
+   * a few hundred tokens regardless of document size. If naming fails the
+   * course is still created, with "Part N" titles.
+   */
   async parseContentIntoModules(options: {
     content: string;
     context?: string;
     courseId: string;
-    detectedHeadings?: Array<{ text: string; level: number; position: number }>;
-    headingDetectionMethod?: 'html' | 'markdown' | 'heuristic' | 'none';
+    detectedHeadings?: HeadingHint[];
+    headingDetectionMethod?: HeadingDetectionMethod;
   }): Promise<Array<{
     course_id: string;
     title: string;
@@ -1181,120 +1195,70 @@ Rules for conceptExplanations:
     word_count: number;
     estimated_read_time: number;
   }>> {
+    const method = options.headingDetectionMethod || "none";
+    const sections = splitIntoSections(options.content, options.detectedHeadings || [], method);
+    if (sections.length === 0) throw new Error("Document has no text content to split");
 
-    // ── FIX A: Raise content cap 8K → 200K chars ───────────────────────────
-    // Every supported provider handles ≥128K tokens; 200K chars ≈ 50K tokens.
-    // The old 8K cap silently dropped ~80% of a typical lecture-note PDF.
-    const MAX_CONTENT = 200_000;
-    const contentForModules = options.content.length > MAX_CONTENT
-      ? options.content.substring(0, MAX_CONTENT) +
-        "\n\n[Content truncated — structure modules to cover what appears above]"
-      : options.content;
+    const untitled = sections
+      .map((s, i) => ({ index: i, content: s.content }))
+      .filter((_, i) => !sections[i].title);
 
-    if (options.content.length > MAX_CONTENT) {
-      console.warn(
-        `⚠️  parseContentIntoModules: content (${options.content.length} chars) exceeds ` +
-        `200K cap — sending first ${MAX_CONTENT} chars ` +
-        `(${Math.round((MAX_CONTENT / options.content.length) * 100)}% of document)`
-      );
-    }
-
-    // ── FIX B: Build a structure hint from client-detected headings ─────────
-    // When the client found real headings (from HTML tags or markdown #), we tell
-    // the AI exactly how many modules to make and what to call them.
-    // This turns "guess the structure" into "confirm the structure I'm giving you"
-    // — a fundamentally more reliable operation.
-    const headings = options.detectedHeadings || [];
-    const method = options.headingDetectionMethod || 'none';
-
-    // Only use headings we're confident about (html > markdown > heuristic)
-    // Require at least 2 headings to be worth using as boundaries
-    const useHeadings = headings.length >= 2 && method !== 'none';
-
-    // Major headings (level 1–2) become module boundaries; level 3 stays as sub-content
-    const majorHeadings = headings.filter(h => h.level <= 2);
-    const moduleCount = useHeadings
-      ? Math.min(Math.max(majorHeadings.length, 3), 8)
-      : null; // null = let the AI decide (3–8)
-
-    const structureHint = useHeadings
-      ? `DOCUMENT STRUCTURE DETECTED (method: ${method}, confidence: ${method === 'html' ? 'high' : method === 'markdown' ? 'high' : 'medium'}):
-The document has ${headings.length} headings. Major section boundaries (use as module titles):
-${majorHeadings.map((h, i) => `  ${i + 1}. ${'#'.repeat(h.level)} "${h.text}" (char position ${h.position})`).join('\n')}
-
-IMPORTANT:
-- Create exactly ${moduleCount} modules — one per major heading above
-- Use the heading text as the module title (verbatim)
-- Do NOT merge or split these sections
-- Include ALL content between consecutive headings in the corresponding module`
-      : `No structural headings were detected in this document.
-Infer module boundaries from: topic shifts, paragraph breaks, and content flow.
-Create 3–8 self-contained modules.`;
-
-    const prompt = `You are an expert educational content organiser. Your job is to divide the following content into study modules WITHOUT losing or summarising any text.
-
-${options.context ? `Subject context: ${options.context}\n\n` : ''}${structureHint}
-
-CONTENT:
-${contentForModules}
-
-RULES:
-1. Every sentence from the content must appear in exactly one module — verbatim, not summarised
-2. ${useHeadings ? `Use the ${moduleCount} headings listed above as module boundaries` : 'Identify natural topic divisions (3–8 modules)'}
-3. Module titles must match the heading text exactly (if headings were provided)
-4. Do NOT rewrite, shorten, or paraphrase any content
-5. Return a JSON object ONLY — no preamble, no markdown fences:
-{
-  "modules": [
-    { "title": "Exact Heading Text", "content": "Full verbatim text for this module...", "order": 1 },
-    ...
-  ]
-}`;
-
-    try {
-      const response = await this.executeWithFailover(prompt);
-      const raw = this.parseAIResponse(response);
-      // Accept { modules: [...] } (requested) or a bare array (older prompt / some models)
-      const parsed = Array.isArray(raw) ? raw : raw?.modules;
-
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        throw new Error("Invalid module structure returned");
+    let generated: string[] = [];
+    if (untitled.length > 0) {
+      try {
+        generated = await this.generateSectionTitles(untitled.map((u) => u.content), options.context);
+      } catch (error) {
+        console.warn("⚠️  Section titling failed — using numbered titles:", error instanceof Error ? error.message : error);
       }
+    }
+    untitled.forEach((u, j) => {
+      sections[u.index].title = generated[j] || `Part ${u.index + 1}`;
+    });
 
-      const modules = parsed.map((m: any, i: number) => ({
+    const modules = sections.map((s, i) => {
+      const words = s.content.split(/\s+/).filter(Boolean).length;
+      return {
         course_id: options.courseId,
-        title: m.title || `Module ${i + 1}`,
-        content: m.content || "",
-        module_order: m.order || i + 1,
-        word_count: (m.content || "").split(/\s+/).length,
-        estimated_read_time: Math.ceil((m.content || "").split(/\s+/).length / 200),
-      }));
+        title: s.title as string,
+        content: s.content,
+        module_order: i + 1,
+        word_count: words,
+        estimated_read_time: Math.max(1, Math.ceil(words / 200)),
+      };
+    });
 
-      // ── FIX C: Coverage guard ────────────────────────────────────────────
-      // Warn if AI distributed <50% of content — indicates summarisation
-      const totalModuleChars = modules.reduce((sum, m) => sum + m.content.length, 0);
-      const coverageRatio = contentForModules.length > 0
-        ? totalModuleChars / contentForModules.length
-        : 1;
+    console.log(
+      `✅ Split into ${modules.length} module(s) — headings: ${method}, ` +
+      `AI-titled: ${untitled.length}, chars: ${options.content.length}`
+    );
+    return modules;
+  }
 
-      if (coverageRatio < 0.5) {
-        console.warn(
-          `⚠️  Module coverage only ${Math.round(coverageRatio * 100)}% ` +
-          `(${totalModuleChars} / ${contentForModules.length} chars). ` +
-          `AI likely summarised instead of distributing verbatim content.`
-        );
-      } else {
-        console.log(
-          `✅ Module coverage: ${Math.round(coverageRatio * 100)}% across ${modules.length} modules ` +
-          `(headings used: ${useHeadings ? `yes, ${method}` : 'no — inferred'})`
-        );
-      }
+  /** Ask the model for one short title per section, from an excerpt of each. */
+  private async generateSectionTitles(contents: string[], context?: string): Promise<string[]> {
+    const EXCERPT = 800;
+    const excerpts = contents
+      .map((c, i) => `SECTION ${i + 1}:\n${c.slice(0, EXCERPT).trim()}${c.length > EXCERPT ? " …" : ""}`)
+      .join("\n\n");
 
-      return modules;
-    } catch (error) {
-      console.error("Module parsing error:", error);
-      throw error;
-    }
+    const prompt = `You are naming sections of a student's study notes.
+${context ? `Subject context: ${context}\n` : ""}
+Below are the opening lines of ${contents.length} consecutive section(s). Give each a short, specific title (2–8 words) describing its topic. Do not number the titles.
+
+${excerpts}
+
+Return a JSON object ONLY — no preamble, no markdown fences:
+{ "titles": ["Title for section 1", ...] }
+The "titles" array must contain exactly ${contents.length} string(s), in order.`;
+
+    const parsed = this.parseAIResponse(await this.executeWithFailover(prompt));
+    const titles = Array.isArray(parsed) ? parsed : parsed?.titles;
+    if (!Array.isArray(titles)) throw new Error("Title response missing titles array");
+
+    return contents.map((_, i) => {
+      const t = typeof titles[i] === "string" ? titles[i].trim().replace(/^\d+[.):]\s+/, "").replace(/^["']+|["']+$/g, "").trim() : "";
+      return t.slice(0, 120);
+    });
   }
 
   // ── Cache helpers ────────────────────────────────────────────────────────
