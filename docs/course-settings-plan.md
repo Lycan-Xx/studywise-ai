@@ -21,9 +21,16 @@ on what their exam needs, without ever losing material or scores by accident.
   - Safe: the new modules are worked out first, then swapped in one database
     transaction (`replace_course_modules`). A failure leaves the course as it
     was.
-  - Scores kept: each test result moves to the new module that holds most of
-    its old module's text (5-word runs, at least half). A result with no match
-    keeps its course and loses only its module link (`ON DELETE SET NULL`).
+  - Scores kept: each test result moves to the new module that holds the
+    largest part of its old module's text (5-word runs: at least 30% in that
+    module, 80% found overall). A result with no match keeps its course and
+    loses only its module link (`ON DELETE SET NULL`): it stays in the
+    student's history but no longer counts towards a module.
+  - Courses made before May 2026's splitter change hold AI-written summaries
+    as modules, not the student's text. Their results can't be matched by
+    text; matching by vocabulary was tried and put them on the wrong module,
+    so they stay in history. Rebuilding such a course is worth it anyway: it
+    replaces the summaries with the full material.
   - The student stays on the module they were reading, in its rebuilt form.
   - Limited to 3 per course and 10 per student per 24 hours (failed rebuilds
     don't count). Logged as `course_rebuild` in the AI usage log.
