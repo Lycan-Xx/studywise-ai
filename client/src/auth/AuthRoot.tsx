@@ -1,107 +1,98 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Brain, User, CheckCircle, ArrowRight } from "lucide-react";
+import { Brain, User, CheckCircle, ArrowRight, Loader2 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
-import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase";
+import { ApiService } from "@/services/apiService";
+
+/** Read the URL once: did we just come back from Google, and did it report an error? */
+function readOAuthReturn() {
+  const query = new URLSearchParams(window.location.search);
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const error = query.get("error_description") || hash.get("error_description") || query.get("error") || hash.get("error");
+  return {
+    isOAuthReturn: query.get("oauth") === "true",
+    wantsProfileStep: query.get("step") === "2",
+    oauthError: error ? error.replace(/\+/g, " ") : null,
+  };
+}
 
 export default function AuthRoot() {
-  const [currentStep, setCurrentStep] = useState(1); // Start with sign in step
+  const [{ isOAuthReturn, wantsProfileStep, oauthError }] = useState(readOAuthReturn);
+  // Step 0 = "Signing you in…" spinner. Start there when returning from Google so the
+  // sign-in card never flashes back while the session and profile are being checked.
+  const [currentStep, setCurrentStep] = useState(isOAuthReturn && !oauthError ? 0 : 1);
   const [formData, setFormData] = useState({
     fullName: "",
     learningGoal: ""
   });
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isReturningUser, setIsReturningUser] = useState(false);
-  const [userProfile, setUserProfile] = useState<any>(null);
-  const [isOAuthLoading, setIsOAuthLoading] = useState(false);
-  const [errors, setErrors] = useState<{general?: string; learningGoal?: string}>({});
+  const [errors, setErrors] = useState<{general?: string; learningGoal?: string}>(
+    oauthError ? { general: `Google sign-in didn't complete: ${oauthError}` } : {}
+  );
 
-  const { user, loading } = useAuth();
+  const { user, loading, signInWithGoogle } = useAuth();
   const [, setLocation] = useLocation();
-  const { toast } = useToast();
 
-  // Handle user authentication and profile checking
+  // Once auth has settled, decide which step to show.
   useEffect(() => {
-    const handleAuthRedirect = async () => {
-      const params = new URLSearchParams(window.location.search);
-      const step = params.get('step');
-      const isOAuth = params.get('oauth') === 'true';
+    if (loading) return; // keep whatever is on screen (spinner for OAuth returns)
 
-      // Show OAuth loading if returning from OAuth and still loading
-      if (isOAuth && loading && !user) {
-        setIsOAuthLoading(true);
-        setCurrentStep(0);
-        return;
-      }
+    if (!user) {
+      setCurrentStep(1);
+      return;
+    }
 
-      if (loading || !user) return;
+    let cancelled = false;
+    setCurrentStep(0); // spinner while we look up the profile
 
-      // Clear OAuth loading when user is authenticated
-      setIsOAuthLoading(false);
-
+    (async () => {
       try {
-        // Check user profile
         const { data: profile, error } = await supabase
           .from('profiles')
           .select('learning_goal, full_name')
           .eq('id', user.id)
           .single();
+        if (cancelled) return;
 
         if (!error && profile?.learning_goal) {
-          // Returning user with complete profile
           setIsReturningUser(true);
-          setUserProfile(profile);
-          setCurrentStep(4); // Welcome back step
+          setCurrentStep(4); // Welcome back → "Proceed to Dashboard"
           return;
-        }
-
-        // New user or incomplete profile
-        if (step === '2' && isOAuth) {
-          // OAuth user needs to complete profile
-          setCurrentStep(2);
-          if (user?.user_metadata?.full_name) {
-            setFormData(prev => ({
-              ...prev,
-              fullName: user.user_metadata.full_name
-            }));
-          }
-        } else {
-          // Regular authenticated user without OAuth flow - redirect to dashboard
-          setLocation('/dashboard');
         }
       } catch (err) {
         console.error('Error checking profile:', err);
-        // On error, assume new user and show profile completion
-        if (step === '2' && isOAuth) {
-          setCurrentStep(2);
-          if (user?.user_metadata?.full_name) {
-            setFormData(prev => ({
-              ...prev,
-              fullName: user.user_metadata.full_name
-            }));
-          }
-        }
+        if (cancelled) return;
       }
-    };
 
-    handleAuthRedirect();
-  }, [user, loading, setLocation]);
+      if (isOAuthReturn && wantsProfileStep) {
+        // New (or incomplete) OAuth user: complete the profile
+        setFormData(prev => ({ ...prev, fullName: prev.fullName || user.user_metadata?.full_name || "" }));
+        setCurrentStep(2);
+      } else {
+        // Already signed in and just visiting /auth — nothing to do here
+        setLocation('/dashboard');
+      }
+    })();
 
-  // Initialize step for unauthenticated users
+    return () => { cancelled = true; };
+    // Re-run only when the signed-in account changes, not on token refreshes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, loading]);
+
+  // Coming "Back" from Google restores this page from the back/forward cache with the
+  // button still spinning. Reset it so the user can try again.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const isOAuth = params.get('oauth') === 'true';
-
-    if (loading && isOAuth) {
-      setCurrentStep(0); // OAuth loading step
-    } else if (!loading && !user) {
-      setCurrentStep(1); // Sign in step for unauthenticated users
-    }
-  }, [user, loading]);
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setIsGoogleLoading(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   // Animation variants
   const cardVariants = {
@@ -180,17 +171,17 @@ export default function AuthRoot() {
       return;
     }
 
-    setIsGoogleLoading(true);
+    setIsSavingProfile(true);
     setErrors({});
 
     try {
       if (user) {
-        // Update user profile with learning goal and name
+        const fullName = formData.fullName || user.user_metadata?.full_name;
         const { error } = await supabase
           .from('profiles')
           .upsert({
             id: user.id,
-            full_name: formData.fullName || user.user_metadata?.full_name,
+            full_name: fullName,
             learning_goal: formData.learningGoal
           });
 
@@ -199,20 +190,25 @@ export default function AuthRoot() {
           return;
         }
 
+        // Settings and the server read the name from user_profiles; keep it in sync.
+        if (fullName) {
+          ApiService.put('/api/user/profile', { full_name: fullName }).catch((err) =>
+            console.warn('Could not sync name to user_profiles:', err)
+          );
+        }
+
         setCurrentStep(3); // Show success step
       }
     } catch (error) {
       setErrors({ general: "Failed to complete profile. Please try again." });
     } finally {
-      setIsGoogleLoading(false);
+      setIsSavingProfile(false);
     }
   };
 
   const handleGoToDashboard = () => {
     setLocation('/dashboard');
   };
-
-  const { signInWithGoogle } = useAuth();
 
   const handleActualGoogleLogin = async () => {
     setIsGoogleLoading(true);
@@ -222,10 +218,12 @@ export default function AuthRoot() {
       const { error } = await signInWithGoogle();
       if (error) {
         setErrors({ general: error.message });
+        setIsGoogleLoading(false);
       }
+      // On success the browser is about to navigate to Google: keep the spinner
+      // showing until it does, instead of flipping back to "Continue with Google".
     } catch (error) {
       setErrors({ general: "Google sign-in failed. Please try again." });
-    } finally {
       setIsGoogleLoading(false);
     }
   };
@@ -357,48 +355,20 @@ export default function AuthRoot() {
                     exit="exit"
                     className="space-y-4 lg:space-y-6 relative z-10"
                   >
-                    {/* Step 0 - OAuth Loading */}
+                    {/* Step 0 - Signing in / checking profile */}
                     {currentStep === 0 && (
-                      <div className="space-y-6 lg:space-y-8 text-center">
-                        <motion.div
-                          initial={{ scale: 0 }}
-                          animate={{ scale: 1 }}
-                          transition={{ delay: 0.2, type: "spring", stiffness: 300 }}
-                          className="mx-auto w-16 h-16 lg:w-20 lg:h-20 bg-gradient-to-br from-white/30 to-white/20 lg:from-white/20 lg:to-white/10 rounded-full flex items-center justify-center backdrop-blur-sm border border-white/40 lg:border-white/30"
-                        >
-                          <Brain className="w-8 h-8 lg:w-10 lg:h-10 text-primary animate-pulse" />
-                        </motion.div>
-
-                        <div>
-                          <motion.h1
-                            initial={{ opacity: 0, y: 20 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ delay: 0.4 }}
-                            className="text-2xl lg:text-3xl font-bold text-white mb-3 lg:mb-4"
-                          >
-                            Signing you in...
-                          </motion.h1>
-                          <motion.p
-                            initial={{ opacity: 0, y: 20 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ delay: 0.6 }}
-                            className="text-lg lg:text-xl text-white/90 lg:text-white/80 font-medium"
-                          >
-                            Please wait while we authenticate your account
-                          </motion.p>
+                      <div className="space-y-6 lg:space-y-8 text-center py-4" role="status" aria-live="polite">
+                        <div className="mx-auto w-16 h-16 lg:w-20 lg:h-20 bg-white/20 lg:bg-white/10 rounded-full flex items-center justify-center backdrop-blur-sm border border-white/40 lg:border-white/30">
+                          <Loader2 className="w-8 h-8 lg:w-10 lg:h-10 text-white animate-spin" aria-hidden="true" />
                         </div>
-
-                        <motion.div
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          transition={{ delay: 0.8 }}
-                          className="space-y-3 lg:space-y-4"
-                        >
-                          <div className="flex justify-center">
-                            <div className="w-6 h-6 lg:w-8 lg:h-8 border-2 border-white/40 lg:border-white/30 border-t-white rounded-full animate-spin"></div>
-                          </div>
-                          <p className="text-white/70 lg:text-white/60 text-sm lg:text-base">This will only take a moment...</p>
-                        </motion.div>
+                        <div>
+                          <h1 className="text-2xl lg:text-3xl font-bold text-white mb-2">
+                            Signing you in…
+                          </h1>
+                          <p className="text-base lg:text-lg text-white/80">
+                            Setting up your account. This only takes a moment.
+                          </p>
+                        </div>
                       </div>
                     )}
 
@@ -436,13 +406,17 @@ export default function AuthRoot() {
                             size="lg"
                             className="w-full border-2 px-6 lg:px-8 py-3 lg:py-4 border-white/40 lg:border-white/30 text-white hover:border-white/60 lg:hover:border-white/50 hover:bg-white/15 lg:hover:bg-white/10 rounded-lg lg:rounded-xl font-medium transition-all duration-300 bg-white/25 lg:bg-white/20 backdrop-blur-sm text-base lg:text-lg"
                           >
-                            <svg className="w-5 h-5 lg:w-6 lg:h-6 mr-2 lg:mr-3" viewBox="0 0 24 24">
-                              <path fill="#4285f4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                              <path fill="#34a853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                              <path fill="#fbbc05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
-                              <path fill="#ea4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-                            </svg>
-                            {isGoogleLoading ? "Connecting..." : "Continue with Google"}
+                            {isGoogleLoading ? (
+                              <Loader2 className="w-5 h-5 lg:w-6 lg:h-6 mr-2 lg:mr-3 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <svg aria-hidden="true" className="w-5 h-5 lg:w-6 lg:h-6 mr-2 lg:mr-3" viewBox="0 0 24 24">
+                                <path fill="#4285f4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                                <path fill="#34a853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                                <path fill="#fbbc05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                                <path fill="#ea4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+                              </svg>
+                            )}
+                            {isGoogleLoading ? "Redirecting to Google…" : "Continue with Google"}
                           </Button>
 
                           <div className="text-center">
@@ -579,11 +553,11 @@ export default function AuthRoot() {
                         >
                           <Button
                             onClick={handleCompleteProfile}
-                            disabled={!formData.learningGoal || isGoogleLoading}
+                            disabled={!formData.learningGoal || isSavingProfile}
                             size="lg"
                             className="w-full px-6 lg:px-8 py-3 lg:py-4 bg-white/95 lg:bg-white/90 hover:bg-white text-black rounded-lg lg:rounded-xl font-medium transition-all duration-300 backdrop-blur-sm text-sm lg:text-base"
                           >
-                            {isGoogleLoading ? "Completing..." : "Complete Profile & Start Learning"}
+                            {isSavingProfile ? (<><Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden="true" />Saving…</>) : "Complete Profile & Start Learning"}
                           </Button>
                         </motion.div>
                       </div>
