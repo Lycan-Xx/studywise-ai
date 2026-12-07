@@ -49,46 +49,71 @@ export const MIGRATION_NEEDED = new RebuildError(
 // ─── Matching old modules to new ones ────────────────────────────────────────
 
 const SHINGLE = 5;
+/** The old module's text is in the new modules (5-word runs found across all of them) */
+const MIN_TEXT_FOUND = 0.8;
+/** ...and this share of it in one new module is enough to move its results there */
+const MIN_TEXT_SHARE = 0.3;
+
+const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 function shingles(text: string): Set<string> {
-  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const w = words(text);
   const out = new Set<string>();
-  if (words.length < SHINGLE) {
-    if (words.length) out.add(words.join(' '));
+  if (w.length < SHINGLE) {
+    if (w.length) out.add(w.join(' '));
     return out;
   }
-  for (let i = 0; i + SHINGLE <= words.length; i++) out.add(words.slice(i, i + SHINGLE).join(' '));
+  for (let i = 0; i + SHINGLE <= w.length; i++) out.add(w.slice(i, i + SHINGLE).join(' '));
   return out;
 }
 
 /**
- * For each old module, the new module holding most of its text, if that is at
- * least `minShare` of it. Text is compared as runs of 5 words, so changed
- * boundaries, merged or split modules and tidied whitespace all still match.
+ * For each old module, the new module that holds its text: the one with the
+ * largest part of its 5-word runs (at least 30%, with 80% found across the new
+ * modules). Handles changed boundaries, merged or split modules and tidied
+ * whitespace.
+ *
+ * Left unmatched, so their results stay in the course's history instead of
+ * landing on the wrong module:
+ *  - a module split into many parts (e.g. a whole course saved as one
+ *    module): no part is big enough;
+ *  - reworded modules: courses made by the old AI splitter saved summaries
+ *    instead of the student's text. Matching summaries by vocabulary was
+ *    tried and sent them to the wrong module (a document's introduction
+ *    resembles every summary), so they are not guessed.
+ * Exception: when the rebuild makes a single module, everything belongs to it.
  */
 export function matchModules(
-  oldModules: Array<{ id: string; content: string }>,
-  newModules: Array<{ id: string; content: string }>,
-  minShare = 0.5
+  oldModules: Array<{ id: string; content: string; title?: string }>,
+  newModules: Array<{ id: string; content: string; title?: string }>
 ): Map<string, string> {
   const newSets = newModules.map((m) => shingles(m.content));
   const moves = new Map<string, string>();
+  const unmatched: typeof oldModules = [];
+
   for (const old of oldModules) {
     const own = shingles(old.content);
-    if (!own.size) continue;
     let best = -1;
     let bestShare = 0;
-    newSets.forEach((set, i) => {
-      let shared = 0;
-      for (const s of own) if (set.has(s)) shared++;
-      const share = shared / own.size;
-      if (share > bestShare) {
-        bestShare = share;
-        best = i;
-      }
-    });
-    if (best >= 0 && bestShare >= minShare) moves.set(old.id, newModules[best].id);
+    let found = 0;
+    if (own.size) {
+      newSets.forEach((set, i) => {
+        let shared = 0;
+        for (const s of own) if (set.has(s)) shared++;
+        const share = shared / own.size;
+        found += share;
+        if (share > bestShare) {
+          bestShare = share;
+          best = i;
+        }
+      });
+    }
+    if (best >= 0 && found >= MIN_TEXT_FOUND && bestShare >= MIN_TEXT_SHARE) moves.set(old.id, newModules[best].id);
+    else unmatched.push(old);
   }
+  if (!unmatched.length || newModules.length === 0) return moves;
+  // One new module holds the whole course: everything belongs to it
+  if (newModules.length === 1) for (const old of unmatched) moves.set(old.id, newModules[0].id);
   return moves;
 }
 
@@ -231,7 +256,7 @@ export async function rebuildCourse(courseId: string, userId: string, moduleLeng
 
     const { data: oldModules, error: oldError } = await supabase
       .from('modules')
-      .select('id, content, formatted_content')
+      .select('id, title, content, formatted_content')
       .eq('course_id', courseId);
     if (oldError) throw oldError;
     const old = oldModules ?? [];
@@ -250,7 +275,7 @@ export async function rebuildCourse(courseId: string, userId: string, moduleLeng
       };
     });
     const moves = matchModules(
-      old.map((o) => ({ id: o.id, content: o.content ?? '' })),
+      old.map((o) => ({ id: o.id, title: o.title ?? '', content: o.content ?? '' })),
       fresh
     );
 
