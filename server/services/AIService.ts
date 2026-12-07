@@ -384,7 +384,13 @@ class MultiProviderAIService {
       console.warn(`⚠️  Only ${activeRealProviders} real provider(s) active — system is fragile. Add more API keys.`);
     }
 
-    setTimeout(() => this.healthCheck(), 1500);
+    // Off by default: on Render's free tier the server cold-starts often, and
+    // pinging every provider each time spends paid credits and free daily quota.
+    // Any failure also put the provider on cooldown. Set AI_HEALTHCHECK_ON_START=true
+    // to run it while debugging provider keys.
+    if (process.env.AI_HEALTHCHECK_ON_START === "true") {
+      setTimeout(() => this.healthCheck(), 1500);
+    }
   }
 
   private resetProviderLimits() {
