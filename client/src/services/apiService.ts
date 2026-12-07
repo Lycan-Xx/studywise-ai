@@ -258,7 +258,7 @@ export class ApiService {
    */
   static async getCoursePerformance(): Promise<any[]> {
     const response = await this.get('/api/results/courses');
-    if (!response.ok) return [];
+    if (!response.ok) throw new Error('Failed to fetch course performance');
     return response.json();
   }
 
@@ -267,7 +267,7 @@ export class ApiService {
    */
   static async getModulePerformance(courseId: string): Promise<any[]> {
     const response = await this.get(`/api/results/courses/${courseId}/modules`);
-    if (!response.ok) return [];
+    if (!response.ok) throw new Error('Failed to fetch module performance');
     return response.json();
   }
 

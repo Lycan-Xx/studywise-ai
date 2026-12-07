@@ -34,16 +34,27 @@ export class ResultsController {
       const { courseId } = req.params;
       const userId = req.user?.id;
 
-      const { data, error } = await supabase
-        .from('module_performance')
-        .select('*')
-        .eq('course_id', courseId)
-        .eq('user_id', userId)
-        .order('module_id');
+      const [{ data, error }, { data: order }] = await Promise.all([
+        supabase
+          .from('module_performance')
+          .select('*')
+          .eq('course_id', courseId)
+          .eq('user_id', userId),
+        // The view has no module_order; ordering by module_id (a UUID) shuffled modules.
+        supabase
+          .from('modules')
+          .select('id, module_order')
+          .eq('course_id', courseId),
+      ]);
 
       if (error) throw error;
 
-      return res.json(data || []);
+      const position = new Map((order || []).map((m: any) => [m.id, m.module_order]));
+      const sorted = (data || [])
+        .map((m: any) => ({ ...m, module_order: position.get(m.module_id) ?? null }))
+        .sort((a: any, b: any) => (a.module_order ?? Infinity) - (b.module_order ?? Infinity));
+
+      return res.json(sorted);
     } catch (error) {
       console.error('Get module results error:', error);
       return res.status(500).json({ message: 'Failed to fetch module results' });
