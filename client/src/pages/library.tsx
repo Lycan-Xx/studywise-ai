@@ -1,223 +1,189 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
-import { BookOpen, Clock, FileText, AlertTriangle, Trash2, RefreshCw } from 'lucide-react';
-import { Button } from '../components/ui/button';
-import { ApiService } from '../services/apiService';
-import { useCourseStore } from '../stores/useCourseStore';
+import { BookOpen, Loader2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { CourseCard, CourseCardSkeleton } from '@/components/course/CourseCard';
+import { useCoursesWithProgress, type CourseWithProgress } from '@/hooks/use-courses-with-progress';
+import { useToast } from '@/hooks/use-toast';
+import { ApiService } from '@/services/apiService';
 
-interface Course {
-  id: string;
-  title: string;
-  description?: string;
-  source_filename: string;
-  total_modules: number;
-  used_fallback: boolean;
-  created_at: string;
-  last_studied_at?: string;
-  modules_tested?: number;
-  overall_average_score?: number;
-  parsing_status?: string;
-}
+/** Show the search box once there are enough courses for it to help. */
+const SEARCH_THRESHOLD = 6;
 
 export default function Library() {
   const [, setLocation] = useLocation();
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const { retryCourse } = useCourseStore();
+  const { toast } = useToast();
+  const { courses, loading, error, reload, removeCourse } = useCoursesWithProgress();
+  const [query, setQuery] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<CourseWithProgress | null>(null);
 
-  useEffect(() => {
-    loadCourses();
-  }, []);
-
-  const loadCourses = async () => {
-    try {
-      const [coursesData, perfData] = await Promise.all([
-        ApiService.getUserCourses(),
-        ApiService.getCoursePerformance().catch(() => [])
-      ]);
-      
-      const merged = Array.isArray(coursesData) ? coursesData.map((course: any) => {
-        const perf = Array.isArray(perfData) ? perfData.find((p: any) => p.course_id === course.id) : null;
-        return {
-          ...course,
-          modules_tested: perf?.modules_tested || 0,
-          overall_average_score: perf?.overall_average_score || 0,
-          last_studied_at: perf?.last_studied_at || course.created_at
-        };
-      }) : [];
-      
-      setCourses(merged);
-      setLoading(false);
-    } catch (error) {
-      console.error('Failed to load courses:', error);
-      setCourses([]);
-      setLoading(false);
-    }
-  };
-
-  const handleDelete = async (courseId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    
-    if (!confirm('Are you sure you want to delete this course? This action cannot be undone.')) {
-      return;
-    }
-
-    setDeletingId(courseId);
-    try {
-      await ApiService.deleteCourse(courseId);
-      setCourses(courses.filter(c => c.id !== courseId));
-    } catch (error) {
-      console.error('Failed to delete course:', error);
-    }
-    setDeletingId(null);
-  };
-
-  const handleRetry = async (courseId: string) => {
-    try {
-      await retryCourse(courseId);
-      // Reload courses to update statuses
-      loadCourses();
-    } catch (error) {
-      console.error('Failed to retry course generation:', error);
-      alert('Failed to regenerate course. Please try again later.');
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <p className="text-studywise-gray-600">Loading courses...</p>
-      </div>
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return courses;
+    return courses.filter(
+      (c) => c.title.toLowerCase().includes(q) || c.source_filename?.toLowerCase().includes(q)
     );
-  }
+  }, [courses, query]);
 
-  if (courses.length === 0) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <BookOpen className="w-16 h-16 text-studywise-gray-400 mx-auto mb-4" />
-          <h2 className="text-xl font-semibold text-studywise-gray-900 mb-2">
-            No courses yet
-          </h2>
-          <p className="text-studywise-gray-600 mb-6">
-            Create your first course to get started
-          </p>
-          <Button onClick={() => setLocation('/dashboard')}>
-            Create Course
-          </Button>
-        </div>
-      </div>
-    );
-  }
+  const confirmDelete = async () => {
+    const course = pendingDelete;
+    if (!course) return;
+    setPendingDelete(null);
+    setBusyId(course.id);
+    try {
+      await ApiService.deleteCourse(course.id);
+      removeCourse(course.id);
+      toast({ title: 'Course deleted', description: course.title });
+    } catch {
+      toast({ title: 'Could not delete course', description: 'Please try again.', variant: 'destructive' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const regenerate = async (course: CourseWithProgress) => {
+    setBusyId(course.id);
+    try {
+      await ApiService.retryCourseGeneration(course.id);
+      await reload();
+      toast({ title: 'Modules rebuilt', description: course.title });
+    } catch {
+      toast({ title: 'Could not rebuild modules', description: 'Please try again in a minute.', variant: 'destructive' });
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-studywise-gray-50 py-8">
-      <div className="max-w-6xl mx-auto px-4">
-        <div className="flex items-center justify-between mb-8">
-          <h1 className="text-3xl font-bold text-studywise-gray-900">
-            My Courses
-          </h1>
-          <Button onClick={() => setLocation('/dashboard')}>
-            Create New Course
-          </Button>
+    <div className="mx-auto max-w-5xl">
+      <header className="mb-6 flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold text-studywise-gray-900">Library</h1>
+          {!loading && !error && courses.length > 0 && (
+            <p className="mt-1 text-sm text-studywise-gray-500">
+              {courses.length} {courses.length === 1 ? 'course' : 'courses'}
+            </p>
+          )}
         </div>
+        <Button onClick={() => setLocation('/dashboard')} className="gap-2">
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          New course
+        </Button>
+      </header>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {courses.map(course => (
-            <div
-              key={course.id}
-              onClick={() => setLocation(`/courses/${course.id}`)}
-              className="bg-white rounded-lg shadow-sm hover:shadow-md transition-shadow cursor-pointer overflow-hidden group"
-            >
-              <div className="p-6">
-                <div className="flex items-start justify-between mb-4">
-                  <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-                    <BookOpen className="w-6 h-6 text-primary" />
-                  </div>
-                  <button
-                    onClick={(e) => handleDelete(course.id, e)}
-                    disabled={deletingId === course.id}
-                    className="opacity-0 group-hover:opacity-100 transition-opacity p-2 hover:bg-red-50 rounded-lg"
-                  >
-                    <Trash2 className="w-4 h-4 text-red-600" />
-                  </button>
-                </div>
+      {!loading && courses.length >= SEARCH_THRESHOLD && (
+        <div className="relative mb-6 max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-studywise-gray-400" aria-hidden="true" />
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search courses"
+            aria-label="Search courses"
+            className="pl-9 bg-white"
+          />
+        </div>
+      )}
 
-                <h3 className="text-lg font-semibold text-studywise-gray-900 mb-2 line-clamp-2">
-                  {course.title}
-                </h3>
-
-                <div className="space-y-2 text-sm text-studywise-gray-600">
-                  <div className="flex items-center gap-2">
-                    <FileText className="w-4 h-4" />
-                    <span>{course.total_modules} {course.total_modules === 1 ? 'module' : 'modules'}</span>
-                  </div>
-                  
-                  <div className="flex items-center gap-2">
-                    <Clock className="w-4 h-4" />
-                    <span>
-                      {course.last_studied_at
-                        ? `Last studied ${new Date(course.last_studied_at).toLocaleDateString()}`
-                        : `Created ${new Date(course.created_at).toLocaleDateString()}`
-                      }
-                    </span>
-                  </div>
-                </div>
-
-                {course.total_modules > 0 && course.parsing_status === 'completed' && (
-                  <div className="mt-4">
-                    <div className="flex justify-between text-xs text-studywise-gray-500 mb-1">
-                      <span>Progress</span>
-                      <span>{course.modules_tested || 0} / {course.total_modules}</span>
-                    </div>
-                    <div className="w-full bg-studywise-gray-200 rounded-full h-1.5">
-                      <div
-                        className="bg-primary h-1.5 rounded-full transition-all"
-                        style={{ width: `${Math.min(100, Math.max(0, ((course.modules_tested || 0) / course.total_modules) * 100))}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-                
-                {course.parsing_status === 'processing' && (
-                  <div className="mt-4 flex items-center gap-2 text-xs text-blue-600 bg-blue-50 px-3 py-2 rounded">
-                    <RefreshCw className="w-3 h-3 animate-spin" />
-                    <span>Processing course...</span>
-                  </div>
-                )}
-
-                {course.used_fallback && (
-                  <div className="mt-4 flex flex-col gap-2">
-                    <div className="flex items-center gap-2 text-xs text-amber-700 bg-amber-50 px-3 py-2 rounded">
-                      <AlertTriangle className="w-3 h-3" />
-                      <span>Fallback mode</span>
-                    </div>
-                    <Button 
-                      size="sm" 
-                      variant="outline" 
-                      className="w-full text-xs gap-2 border-amber-200 text-amber-700 hover:bg-amber-50"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRetry(course.id);
-                      }}
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      Regenerate
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              <div className="px-6 py-3 bg-studywise-gray-50 border-t border-studywise-gray-100">
-                <p className="text-xs text-studywise-gray-500 truncate">
-                  {course.source_filename}
-                </p>
-              </div>
-            </div>
+      {loading ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading courses">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <CourseCardSkeleton key={i} />
           ))}
         </div>
-      </div>
+      ) : error ? (
+        <div className="rounded-xl border border-studywise-gray-200 bg-white py-16 text-center">
+          <p className="text-studywise-gray-700">{error}</p>
+          <Button variant="outline" onClick={reload} className="mt-4">
+            Try again
+          </Button>
+        </div>
+      ) : courses.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-studywise-gray-300 bg-white py-16 text-center">
+          <BookOpen className="mx-auto h-10 w-10 text-studywise-gray-300" aria-hidden="true" />
+          <h2 className="mt-4 font-medium text-studywise-gray-900">No courses yet</h2>
+          <p className="mt-1 text-sm text-studywise-gray-500">Upload your notes to create your first course.</p>
+          <Button onClick={() => setLocation('/dashboard')} className="mt-6">
+            Create a course
+          </Button>
+        </div>
+      ) : visible.length === 0 ? (
+        <p className="py-16 text-center text-sm text-studywise-gray-500">
+          No courses match “{query}”.
+        </p>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {visible.map((course) => (
+            <CourseCard
+              key={course.id}
+              course={course}
+              busy={busyId === course.id}
+              menu={
+                <>
+                  {course.used_fallback && (
+                    <DropdownMenuItem onSelect={() => regenerate(course)}>
+                      <RefreshCw className="mr-2 h-4 w-4" aria-hidden="true" />
+                      Rebuild modules
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    onSelect={() => setPendingDelete(course)}
+                    className="text-red-600 focus:text-red-700"
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" aria-hidden="true" />
+                    Delete
+                  </DropdownMenuItem>
+                </>
+              }
+              footer={
+                course.used_fallback ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <span>Saved as a single module</span>
+                    <button
+                      onClick={() => regenerate(course)}
+                      disabled={busyId === course.id}
+                      className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:text-amber-900"
+                    >
+                      {busyId === course.id && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                      Split into modules
+                    </button>
+                  </div>
+                ) : undefined
+              }
+            />
+          ))}
+        </div>
+      )}
+
+      <AlertDialog open={!!pendingDelete} onOpenChange={(open) => !open && setPendingDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this course?</AlertDialogTitle>
+            <AlertDialogDescription>
+              “{pendingDelete?.title}” and all its test results will be permanently deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDelete} className="bg-red-600 hover:bg-red-700">
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
