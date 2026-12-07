@@ -93,6 +93,14 @@ interface AIProvider {
 //           Update to deepseek-v4-flash before then.
 // ──────────────────────────────────────────────────────────────────────────
 
+/** Thrown when no provider could produce a usable response. Message is safe to show users. */
+export class AIUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AIUnavailableError";
+  }
+}
+
 // Upper bound on generated tokens per request. Must fit the largest valid
 // response (e.g. 20 questions with explanations + source quotes).
 const MAX_OUTPUT_TOKENS = 8192;
@@ -347,21 +355,11 @@ class MultiProviderAIService {
       console.log("ℹ️ OPENROUTER_API_KEY not set — OpenRouter free models disabled");
     }
 
-    // ── 7. Mock AI fallback (always available, zero quality — last resort) ───
-    this.providers.set("mock-ai", {
-      name: "Mock AI (Fallback — no real AI)",
-      available: true,
-      requestCount: 0,
-      lastReset: Date.now(),
-      maxRequests: 100,
-      resetInterval: 60 * 1000,
-      priority: 99,
-      costPerToken: 0,
-      maxTokens: 10_000,
-    });
-
-    const activeRealProviders = this.providers.size - 1; // subtract mock-ai
-    console.log(`🤖 Multi-provider AI service ready — ${activeRealProviders} real providers + 1 mock fallback`);
+    const activeRealProviders = this.providers.size;
+    console.log(`🤖 Multi-provider AI service ready — ${activeRealProviders} provider(s)`);
+    if (activeRealProviders === 0) {
+      console.error("❌ No AI provider keys configured — question generation will fail. Set OPENROUTER_API_KEY.");
+    }
 
     // Warn loudly at startup if critical keys are clearly wrong — saves a lot of debugging
     const orKey = process.env.OPENROUTER_API_KEY || "";
@@ -669,37 +667,6 @@ class MultiProviderAIService {
     );
   }
 
-  private async makeMockRequest(_model: string, prompt: string): Promise<string> {
-    console.log("🤖 Using Mock AI fallback — all real providers exhausted or unavailable");
-
-    const questionCountMatch = prompt.match(/Generate exactly (\d+) high-quality/);
-    const questionCount = questionCountMatch ? parseInt(questionCountMatch[1]) : 5;
-    const difficultyMatch = prompt.match(/high-quality (\w+) test questions/);
-    const difficulty = difficultyMatch ? difficultyMatch[1] : "medium";
-
-    const templates = [
-      "What is the main topic discussed in the content?",
-      "Which of the following is mentioned as an important concept?",
-      "According to the content, what would be the result of…?",
-      "The content suggests that…",
-      "Which statement best describes the information provided?",
-    ];
-
-    const questions = Array.from({ length: questionCount }, (_, i) => ({
-      id: `q${i + 1}`,
-      type: "multiple-choice",
-      question: `${templates[i % templates.length]} (Question ${i + 1})`,
-      options: ["Option A", "Option B", "Option C", "Option D"],
-      correctAnswer: "Option A",
-      explanation: "This is a mock response generated as a fallback when AI services are unavailable.",
-      difficulty,
-      points: difficulty === "easy" ? 1 : difficulty === "medium" ? 2 : 3,
-      sourceText: "Generated from your content (mock response)",
-    }));
-
-    return JSON.stringify({ questions }, null, 2);
-  }
-
   // ── Provider dispatch ────────────────────────────────────────────────────
 
   private async makeProviderRequest(providerId: string, prompt: string): Promise<string> {
@@ -721,8 +688,6 @@ class MultiProviderAIService {
         response = await this.makeDeepSeekRequest(providerId, prompt);
       } else if (providerId.startsWith("or-")) {
         response = await this.makeOpenRouterRequest(providerId, prompt);
-      } else if (providerId === "mock-ai") {
-        response = await this.makeMockRequest(providerId, prompt);
       } else {
         throw new Error(`Unhandled provider type: ${providerId}`);
       }
@@ -864,9 +829,12 @@ class MultiProviderAIService {
       this.setCachedQuestions(contentHash, result);
       return result;
     } catch (error) {
-      console.error("Critical AI failure — falling back to Mock AI:", error);
-      const response = await this.makeMockRequest("mock-ai", prompt);
-      return this.processGeneratedQuestions(this.parseAIResponse(response), options);
+      // Fail loudly. The old mock fallback saved placeholder "Option A" questions
+      // as if they were a real test.
+      console.error("❌ Question generation failed on all providers:", error);
+      throw new AIUnavailableError(
+        "The AI service is temporarily unavailable, so no questions were generated. Please try again in a minute."
+      );
     }
   }
 
@@ -996,7 +964,7 @@ Generate ${questionCount} questions now:`;
       }
       if (!q.correctAnswer) {
         // Log a warning but don't abort the whole batch — processGeneratedQuestions
-        // will fall back to options[0] which is better than triggering mock AI
+        // will fall back to options[0] rather than failing the whole batch
         console.warn("⚠️  Question missing correctAnswer — will use options[0] as fallback:", q.question?.substring(0, 60));
       }
     }
@@ -1388,7 +1356,6 @@ RULES:
     console.log("🤖 Running AI Provider Health Checks...");
 
     for (const [id, provider] of this.providers) {
-      if (id === "mock-ai") { results[id] = true; continue; }
       try {
         await this.makeProviderRequest(id, 'Respond with valid JSON only: {"questions":[]}');
         results[id] = true;
