@@ -70,6 +70,9 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
   const rebuild = settings.data?.rebuild ?? null;
   const rebuildUnavailable = !!settings.data?.migration_needed || !rebuild;
   const noneLeft = !!rebuild && rebuild.leftToday <= 0;
+  const resultsCount = settings.data?.results_count ?? null;
+  const resultsLabel =
+    resultsCount === null ? 'all your test results' : `${resultsCount} test result${resultsCount === 1 ? '' : 's'}`;
 
   const save = async (field: 'title' | 'context') => {
     setSaving(field);
@@ -97,17 +100,11 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
       // Unsaved instructions are what the student wants the rebuild to use
       if (contextDirty) await updateCourse(course.id, { user_context: context.trim() || null });
       const outcome = await rebuildCourse(course.id, length);
-      const scores =
-        outcome.resultsMoved > 0
-          ? ` ${outcome.resultsMoved} test result${outcome.resultsMoved === 1 ? '' : 's'} moved to the new modules.`
-          : '';
-      const unlinked =
-        outcome.resultsUnlinked > 0
-          ? ` ${outcome.resultsUnlinked} older result${outcome.resultsUnlinked === 1 ? ' stays' : 's stay'} in your history.`
-          : '';
       toast({
         title: 'Course rebuilt',
-        description: `${outcome.modulesAfter} module${outcome.modulesAfter === 1 ? '' : 's'} (was ${outcome.modulesBefore}).${scores}${unlinked}`,
+        description:
+          `${outcome.modulesAfter} module${outcome.modulesAfter === 1 ? '' : 's'} (was ${outcome.modulesBefore}).` +
+          (outcome.resultsDeleted > 0 ? ' Your test scores for this course start fresh.' : ''),
       });
       onRebuilt(outcome);
     } catch (err) {
@@ -199,8 +196,14 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
 
             <Section
               title="Rebuild"
-              description="Rebuilds the modules from your sources with your current instructions: new titles and key points, in the module length you choose. All your text is kept, and your test scores move to the matching new modules."
+              description="Rebuilds the modules from your sources with your current instructions: new titles and key points, in the module length you choose. All your text is kept."
             >
+              <p className="mb-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+                {resultsCount === 0
+                  ? 'Rebuilding starts the course fresh. You have no test scores in it yet, so nothing is lost.'
+                  : `Rebuilding starts the course fresh: it deletes ${resultsLabel} for this course, including final exams. This can't be undone.`}
+              </p>
               {settings.data?.instructions_changed && !contextDirty && (
                 <p className="mb-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
@@ -240,17 +243,29 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
       <AlertDialog open={confirmRebuild} onOpenChange={setConfirmRebuild}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Rebuild this course?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The modules will be rebuilt as {LENGTHS.find((l) => l.value === length)!.label.toLowerCase()} modules
-              {contextDirty ? ' with the instructions you just wrote (they will be saved)' : ' with your current instructions'}.
-              Your text and test scores are kept. Formatting the new modules takes a few minutes after that.
-              {rebuild && ` You can rebuild this course ${rebuild.leftToday} more time${rebuild.leftToday === 1 ? '' : 's'} today.`}
+            <AlertDialogTitle>{resultsCount === 0 ? 'Rebuild this course?' : 'Rebuild and delete your scores?'}</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3">
+                {resultsCount !== 0 && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 font-medium text-red-800">
+                    This permanently deletes {resultsLabel} for this course, including final exams. Your progress in
+                    this course starts again from zero.
+                  </p>
+                )}
+                <p>
+                  The modules will be rebuilt as {LENGTHS.find((l) => l.value === length)!.label.toLowerCase()} modules
+                  {contextDirty ? ' with the instructions you just wrote (they will be saved)' : ' with your current instructions'}.
+                  All your text is kept. Formatting the new modules takes a few minutes after that.
+                  {rebuild && ` You can rebuild this course ${rebuild.leftToday} more time${rebuild.leftToday === 1 ? '' : 's'} today.`}
+                </p>
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={runRebuild}>Rebuild</AlertDialogAction>
+            <AlertDialogAction onClick={runRebuild} className={resultsCount === 0 ? undefined : 'bg-red-600 hover:bg-red-700'}>
+              {resultsCount === 0 ? 'Rebuild' : 'Delete scores and rebuild'}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

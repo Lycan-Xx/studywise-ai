@@ -7,9 +7,10 @@
  *    they exist. The swap itself is one database transaction
  *    (replace_course_modules, migration 20261209090000), so a failure at any
  *    point leaves the course exactly as it was.
- *  - Test results move to the new module that holds most of their old
- *    module's text. A result with no clear match keeps its course and only
- *    loses its module link; nothing is deleted.
+ *  - A rebuild starts the course fresh: its tests and their results (module
+ *    tests and final exams) are deleted in the same transaction. The app
+ *    warns the student, with the number of results, and the API refuses to
+ *    delete results unless the request confirms it (discard_scores).
  *
  * Splitting is done in code (moduleSplitter), so a rebuild is quick: one AI
  * call for titles. Formatting the new modules runs in the background
@@ -42,55 +43,9 @@ const isMissing = (error: any) =>
   !!error && (['42P01', '42703', '42883', 'PGRST202', 'PGRST204', 'PGRST205'].includes(error.code) || /does not exist|could not find/i.test(error.message ?? ''));
 
 export const MIGRATION_NEEDED = new RebuildError(
-  'Rebuilding needs database migration 20261209090000_course_settings.sql.',
+  'Rebuilding needs database migrations 20261209090000_course_settings.sql and 20261209100000_rebuild_resets_scores.sql.',
   503
 );
-
-// ─── Matching old modules to new ones ────────────────────────────────────────
-
-const SHINGLE = 5;
-
-function shingles(text: string): Set<string> {
-  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const out = new Set<string>();
-  if (words.length < SHINGLE) {
-    if (words.length) out.add(words.join(' '));
-    return out;
-  }
-  for (let i = 0; i + SHINGLE <= words.length; i++) out.add(words.slice(i, i + SHINGLE).join(' '));
-  return out;
-}
-
-/**
- * For each old module, the new module holding most of its text, if that is at
- * least `minShare` of it. Text is compared as runs of 5 words, so changed
- * boundaries, merged or split modules and tidied whitespace all still match.
- */
-export function matchModules(
-  oldModules: Array<{ id: string; content: string }>,
-  newModules: Array<{ id: string; content: string }>,
-  minShare = 0.5
-): Map<string, string> {
-  const newSets = newModules.map((m) => shingles(m.content));
-  const moves = new Map<string, string>();
-  for (const old of oldModules) {
-    const own = shingles(old.content);
-    if (!own.size) continue;
-    let best = -1;
-    let bestShare = 0;
-    newSets.forEach((set, i) => {
-      let shared = 0;
-      for (const s of own) if (set.has(s)) shared++;
-      const share = shared / own.size;
-      if (share > bestShare) {
-        bestShare = share;
-        best = i;
-      }
-    });
-    if (best >= 0 && bestShare >= minShare) moves.set(old.id, newModules[best].id);
-  }
-  return moves;
-}
 
 // ─── Limits ──────────────────────────────────────────────────────────────────
 
@@ -105,8 +60,7 @@ export interface RebuildStatus {
     module_length: ModuleLength;
     modules_before: number | null;
     modules_after: number | null;
-    results_moved: number | null;
-    results_unlinked: number | null;
+    results_deleted: number | null;
     error: string | null;
     started_at: string;
     finished_at: string | null;
@@ -144,7 +98,7 @@ export async function rebuildStatus(courseId: string, userId: string): Promise<R
       .order('started_at', { ascending: true }),
     supabase
       .from('course_rebuilds')
-      .select('status, module_length, modules_before, modules_after, results_moved, results_unlinked, error, started_at, finished_at')
+      .select('status, module_length, modules_before, modules_after, results_deleted, error, started_at, finished_at')
       .eq('course_id', courseId)
       .order('started_at', { ascending: false })
       .limit(1)
@@ -182,13 +136,39 @@ export async function rebuildStatus(courseId: string, userId: string): Promise<R
 export interface RebuildOutcome {
   modulesBefore: number;
   modulesAfter: number;
-  resultsMoved: number;
-  resultsUnlinked: number;
-  /** Old module id → the new module holding its text (keeps the student's place) */
-  moves: Record<string, string>;
+  /** Test results deleted with the old modules */
+  resultsDeleted: number;
 }
 
-export async function rebuildCourse(courseId: string, userId: string, moduleLength: ModuleLength): Promise<RebuildOutcome> {
+/** Test results a rebuild of this course would delete (module tests and final exams) */
+export async function courseResultCount(courseId: string): Promise<number> {
+  const { data: modules } = await supabase.from('modules').select('id').eq('course_id', courseId);
+  const ids = (modules ?? []).map((m) => m.id);
+  const { data: tests, error } = await supabase
+    .from('tests')
+    .select('id')
+    .or(ids.length ? `course_id.eq.${courseId},module_id.in.(${ids.join(',')})` : `course_id.eq.${courseId}`);
+  if (error) throw error;
+  if (!tests?.length) return 0;
+  const { count, error: countError } = await supabase
+    .from('test_results')
+    .select('id', { count: 'exact', head: true })
+    .in('test_id', tests.map((t) => t.id));
+  if (countError) throw countError;
+  return count ?? 0;
+}
+
+/**
+ * Rebuild a course. `discardScores` is the student's confirmation that the
+ * course's test results may be deleted; without it a course with results is
+ * left alone.
+ */
+export async function rebuildCourse(
+  courseId: string,
+  userId: string,
+  moduleLength: ModuleLength,
+  discardScores: boolean
+): Promise<RebuildOutcome> {
   const { data: course, error: courseError } = await supabase
     .from('courses')
     .select('id, source_content, user_context, detected_headings, heading_detection_method')
@@ -202,6 +182,9 @@ export async function rebuildCourse(courseId: string, userId: string, moduleLeng
   const status = await rebuildStatus(courseId, userId);
   if (status.running) throw new RebuildError('This course is already being rebuilt.', 409);
   if (status.leftToday <= 0) throw new RebuildError('No rebuilds left for today. Try again tomorrow.', 429);
+  if (!discardScores && (await courseResultCount(courseId)) > 0) {
+    throw new RebuildError("Rebuilding deletes this course's test results. Confirm to continue.", 409);
+  }
 
   const { data: job, error: jobError } = await supabase
     .from('course_rebuilds')
@@ -249,15 +232,10 @@ export async function rebuildCourse(courseId: string, userId: string, moduleLeng
         formatted_content: same?.formatted_content ?? null,
       };
     });
-    const moves = matchModules(
-      old.map((o) => ({ id: o.id, content: o.content ?? '' })),
-      fresh
-    );
 
     const { data: outcome, error: swapError } = await supabase.rpc('replace_course_modules', {
       p_course_id: courseId,
       p_modules: fresh,
-      p_moves: Object.fromEntries(moves),
       p_module_length: moduleLength,
       p_built_context: instructions,
     });
@@ -266,20 +244,17 @@ export async function rebuildCourse(courseId: string, userId: string, moduleLeng
     const result: RebuildOutcome = {
       modulesBefore: old.length,
       modulesAfter: fresh.length,
-      resultsMoved: Number((outcome as any)?.results_moved) || 0,
-      resultsUnlinked: Number((outcome as any)?.results_unlinked) || 0,
-      moves: Object.fromEntries(moves),
+      resultsDeleted: Number((outcome as any)?.results_deleted) || 0,
     };
     await finish({
       status: 'done',
       modules_before: result.modulesBefore,
       modules_after: result.modulesAfter,
-      results_moved: result.resultsMoved,
-      results_unlinked: result.resultsUnlinked,
+      results_deleted: result.resultsDeleted,
     });
     log.info(
       `Rebuilt course ${courseId.slice(0, 8)}: ${result.modulesBefore} → ${result.modulesAfter} modules (${moduleLength}), ` +
-        `${result.resultsMoved} result(s) moved, ${result.resultsUnlinked} unlinked`
+        `${result.resultsDeleted} test result(s) deleted`
     );
 
     void formatCourse(courseId, userId).catch((err) => log.error('Formatting after rebuild failed:', err));

@@ -55,8 +55,7 @@ export interface RebuildStatus {
     module_length: ModuleLength;
     modules_before: number | null;
     modules_after: number | null;
-    results_moved: number | null;
-    results_unlinked: number | null;
+    results_deleted: number | null;
     error: string | null;
     started_at: string;
     finished_at: string | null;
@@ -78,6 +77,8 @@ export interface CourseSettings {
   }>;
   /** Null until the database migration for rebuilding is applied */
   rebuild: RebuildStatus | null;
+  /** Test results a rebuild would delete (null if unknown) */
+  results_count: number | null;
   migration_needed: boolean;
 }
 

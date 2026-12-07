@@ -59,10 +59,8 @@ export interface Course {
 export interface RebuildOutcome {
   modulesBefore: number;
   modulesAfter: number;
-  resultsMoved: number;
-  resultsUnlinked: number;
-  /** Old module id → new module id */
-  moves: Record<string, string>;
+  /** Test results deleted by the rebuild */
+  resultsDeleted: number;
 }
 
 export type GenerationStage = 'reading' | 'ocr' | 'organizing';
@@ -104,10 +102,11 @@ interface CourseState {
   refreshModules: (courseId: string) => Promise<void>;
   /** Fetch one module (its formatted version is ready) and swap it in */
   refreshModule: (courseId: string, moduleId: string) => Promise<void>;
-  retryCourse: (courseId: string) => Promise<Course>;
+  /** Rebuild the modules; `discardScores` confirms the course's test results may be deleted */
+  retryCourse: (courseId: string, discardScores?: boolean) => Promise<Course>;
   /** Change the title and/or instructions */
   updateCourse: (courseId: string, changes: { title?: string; user_context?: string | null }) => Promise<Course>;
-  /** Rebuild the modules with the current instructions */
+  /** Rebuild the modules with the current instructions (deletes the course's test results) */
   rebuildCourse: (courseId: string, moduleLength: ModuleLength) => Promise<RebuildOutcome>;
   selectModule: (moduleId: string) => void;
   
@@ -237,10 +236,10 @@ export const useCourseStore = create<CourseState>()(
         if (get().currentCourse?.id === courseId) set({ modules: swap(get().modules) });
       },
 
-      retryCourse: async (courseId: string) => {
+      retryCourse: async (courseId: string, discardScores = false) => {
         set({ isGenerating: true, generationError: null });
         try {
-          const course = await ApiService.retryCourseGeneration(courseId);
+          const course = await ApiService.retryCourseGeneration(courseId, discardScores);
           await showRebuilt(courseId, course);
           return course;
         } catch (error) {

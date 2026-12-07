@@ -21,10 +21,18 @@ on what their exam needs, without ever losing material or scores by accident.
   - Safe: the new modules are worked out first, then swapped in one database
     transaction (`replace_course_modules`). A failure leaves the course as it
     was.
-  - Scores kept: each test result moves to the new module that holds most of
-    its old module's text (5-word runs, at least half). A result with no match
-    keeps its course and loses only its module link (`ON DELETE SET NULL`).
-  - The student stays on the module they were reading, in its rebuilt form.
+  - **Starts the course fresh: its test scores are deleted** (module tests
+    and final exams, with their questions and answers). The panel says so in
+    red, with the number of results, and the confirm button reads "Delete
+    scores and rebuild". The API refuses to delete results unless the request
+    confirms it (`discard_scores`). Every way to rebuild ("Split into
+    modules" in the library and on the course page) goes through this panel.
+  - Why not keep scores: moving each score to "its" new module was built and
+    tested first. It worked for modules made from the student's text, but
+    courses from the old AI splitter hold summaries that can't be matched
+    reliably, and a score shown on the wrong module misleads. Starting fresh,
+    with a clear warning, is simpler and honest (decided 7 Dec 2026).
+  - After a rebuild the student starts at the first module.
   - Limited to 3 per course and 10 per student per 24 hours (failed rebuilds
     don't count). Logged as `course_rebuild` in the AI usage log.
   - Splitting is done in code, so a rebuild takes one AI call (titles) and
