@@ -32,7 +32,12 @@ export interface Course {
   last_studied_at?: string;
 }
 
-export type GenerationStage = 'reading' | 'organizing';
+export type GenerationStage = 'reading' | 'ocr' | 'organizing';
+
+export interface GenerateOptions {
+  /** The upload is handwritten notes (uses the handwriting OCR models) */
+  handwritten?: boolean;
+}
 
 interface CourseState {
   // Current course being viewed
@@ -44,6 +49,10 @@ interface CourseState {
   isGenerating: boolean;
   /** Which part of course generation is running (drives the progress overlay) */
   generationStage: GenerationStage | null;
+  /** Page progress while scanned pages are being read */
+  ocrProgress: IngestProgress | null;
+  /** Something the student should know about the last generated course (e.g. unreadable pages) */
+  generationNotice: string | null;
   isLoadingCourse: boolean;
   generationError: string | null;
   
@@ -55,7 +64,8 @@ interface CourseState {
   setGenerationError: (error: string | null) => void;
   
   // API actions
-  generateCourse: (file: File, context?: string) => Promise<Course>;
+  generateCourse: (file: File, context?: string, options?: GenerateOptions) => Promise<Course>;
+  clearGenerationNotice: () => void;
   loadCourse: (courseId: string) => Promise<void>;
   retryCourse: (courseId: string) => Promise<Course>;
   selectModule: (moduleId: string) => void;
@@ -78,8 +88,12 @@ export const useCourseStore = create<CourseState>()(
       modules: [],
       isGenerating: false,
       generationStage: null,
+      ocrProgress: null,
+      generationNotice: null,
       isLoadingCourse: false,
       generationError: null,
+
+      clearGenerationNotice: () => set({ generationNotice: null }),
 
       setCurrentCourse: (course) => set({ currentCourse: course }),
       
@@ -91,12 +105,16 @@ export const useCourseStore = create<CourseState>()(
       
       setGenerationError: (error) => set({ generationError: error }),
 
-      generateCourse: async (file: File, context?: string) => {
-        set({ isGenerating: true, generationStage: 'reading', generationError: null });
+      generateCourse: async (file: File, context?: string, options: GenerateOptions = {}) => {
+        set({ isGenerating: true, generationStage: 'reading', generationError: null, generationNotice: null, ocrProgress: null });
         
         try {
-          // Extract file content + structural headings detected client-side
-          const processed = await extractFileContent(file);
+          // Extract file content + structural headings detected client-side.
+          // PDFs and photos are split into pages; scanned pages are read by AI.
+          const { processed, notice } = await extractFileContent(file, options, {
+            onOcrStart: (progress) => set({ generationStage: 'ocr', ocrProgress: progress }),
+            onOcrProgress: (progress) => set({ ocrProgress: progress }),
+          });
           
           console.log(
             `📤 Sending course generation request: ` +
@@ -116,11 +134,11 @@ export const useCourseStore = create<CourseState>()(
             headingDetectionMethod: processed.detectionMethod, // NEW: confidence signal
           });
 
-          set({ currentCourse: course, isGenerating: false, generationStage: null });
+          set({ currentCourse: course, isGenerating: false, generationStage: null, ocrProgress: null, generationNotice: notice });
           return course;
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-          set({ generationError: errorMessage, isGenerating: false, generationStage: null });
+          set({ generationError: errorMessage, isGenerating: false, generationStage: null, ocrProgress: null });
           throw error;
         }
       },
@@ -212,6 +230,8 @@ export const useCourseStore = create<CourseState>()(
         modules: [],
         isGenerating: false,
         generationStage: null,
+        ocrProgress: null,
+        generationNotice: null,
         isLoadingCourse: false,
         generationError: null,
       }),
@@ -225,15 +245,66 @@ export const useCourseStore = create<CourseState>()(
 // Use DocumentProcessor for all extraction — it returns text + detected headings
 import { DocumentProcessor, ProcessedDocument } from '../utils/documentProcessor';
 
-async function extractFileContent(file: File): Promise<ProcessedDocument> {
-  const result = await DocumentProcessor.processFile(file);
-  if (!result) throw new Error('Failed to extract file content');
-  return result;
+import { prepareDocument, joinTextPages, isImageFile } from '../utils/pageExtractor';
+import { ingestDocument, type IngestProgress, type IngestResult } from '../services/ingestService';
+
+function withHeadings(text: string): ProcessedDocument {
+  if (!text.trim()) throw new Error('No text could be found in this file.');
+  const { headings, method } = DocumentProcessor.extractHeadingsFromText(text);
+  return { text, headings, detectionMethod: method };
 }
 
-function getFileType(filename: string): 'pdf' | 'docx' | 'txt' | 'md' {
+function ingestNotice(result: IngestResult): string | null {
+  const parts: string[] = [];
+  if (result.failedPages.length) {
+    const list = result.failedPages.slice(0, 8).join(', ') + (result.failedPages.length > 8 ? '…' : '');
+    parts.push(
+      `${result.failedPages.length} page${result.failedPages.length === 1 ? '' : 's'} couldn't be read and ${result.failedPages.length === 1 ? 'was' : 'were'} left out (page ${list}).`
+    );
+  }
+  if (result.illegible > 0) {
+    parts.push(`${result.illegible} unreadable part${result.illegible === 1 ? ' is' : 's are'} marked "…" in the text.`);
+  }
+  return parts.length ? parts.join(' ') : null;
+}
+
+async function extractFileContent(
+  file: File,
+  options: GenerateOptions,
+  hooks: { onOcrStart: (p: IngestProgress) => void; onOcrProgress: (p: IngestProgress) => void }
+): Promise<{ processed: ProcessedDocument; notice: string | null }> {
+  const paged = isImageFile(file) || file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+  if (!paged) {
+    const result = await DocumentProcessor.processFile(file);
+    if (!result) throw new Error('Failed to extract file content');
+    return { processed: result, notice: null };
+  }
+
+  const doc = await prepareDocument([file]);
+  try {
+    if (doc.imagePages.length === 0) {
+      // Every page has a text layer: no AI reading needed
+      return { processed: withHeadings(joinTextPages(doc)), notice: null };
+    }
+    const start: IngestProgress = {
+      total: doc.totalPages,
+      done: doc.totalPages - doc.imagePages.length,
+      ocrTotal: doc.imagePages.length,
+      ocrDone: 0,
+      failed: 0,
+    };
+    hooks.onOcrStart(start);
+    const result = await ingestDocument(doc, { handwritten: options.handwritten, onProgress: hooks.onOcrProgress });
+    return { processed: withHeadings(result.text), notice: ingestNotice(result) };
+  } finally {
+    doc.close();
+  }
+}
+
+function getFileType(filename: string): 'pdf' | 'docx' | 'txt' | 'md' | 'image' {
   const ext = filename.split('.').pop()?.toLowerCase();
   if (ext === 'pdf') return 'pdf';
+  if (['jpg', 'jpeg', 'png', 'webp'].includes(ext ?? '')) return 'image';
   if (ext === 'docx') return 'docx';
   if (ext === 'md' || ext === 'markdown') return 'md';
   return 'txt';

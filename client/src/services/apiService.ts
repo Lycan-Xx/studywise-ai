@@ -100,7 +100,7 @@ export class ApiService {
     filename: string;
     content: string;
     userContext?: string;
-    fileType: 'pdf' | 'docx' | 'txt' | 'md';
+    fileType: 'pdf' | 'docx' | 'txt' | 'md' | 'image';
     detectedHeadings?: Array<{ text: string; level: number; position: number }>;
     headingDetectionMethod?: 'html' | 'markdown' | 'heuristic' | 'none';
   }): Promise<any> {
