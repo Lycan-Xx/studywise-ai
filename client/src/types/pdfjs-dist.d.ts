@@ -14,11 +14,24 @@ declare module 'pdfjs-dist' {
   export interface PDFDocumentProxy {
     numPages: number;
     getPage(pageNumber: number): Promise<PDFPageProxy>;
+    destroy(): Promise<void>;
+  }
+
+  export interface RenderTask {
+    promise: Promise<void>;
+    cancel(): void;
   }
 
   export interface PDFPageProxy {
     getTextContent(): Promise<TextContent>;
-    getViewport(params: { scale: number }): PageViewport;
+    getViewport(params: { scale: number; rotation?: number }): PageViewport;
+    render(params: {
+      canvasContext: CanvasRenderingContext2D;
+      viewport: PageViewport;
+      canvas?: HTMLCanvasElement | null;
+    }): RenderTask;
+    /** Free the page's resources once it has been read/rendered */
+    cleanup(): boolean;
   }
 
   export interface PageViewport {
@@ -37,6 +50,8 @@ declare module 'pdfjs-dist' {
     height: number;
     transform: number[];
     fontName: string;
+    /** True when a line break follows this item */
+    hasEOL?: boolean;
   }
 
   export interface DocumentInitParameters {

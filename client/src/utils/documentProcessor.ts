@@ -52,6 +52,41 @@ if (isDevelopment) {
   console.log('Local fallback available at:', LOCAL_URL);
 }
 
+/**
+ * Load a PDF with PDF.js. If the configured worker fails (e.g. CDN worker
+ * version mismatch), retry once with the bundled local worker.
+ */
+export async function loadPdfDocument(data: ArrayBuffer): Promise<pdfjsLib.PDFDocumentProxy> {
+  try {
+    // PDF.js may detach the buffer it's given; keep the original for the retry
+    return await pdfjsLib.getDocument({ data: data.slice(0) }).promise;
+  } catch (e) {
+    console.warn('PDF.js initial load error, retrying with the local worker…', e);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = LOCAL_URL;
+    return await pdfjsLib.getDocument({ data: data.slice(0) }).promise;
+  }
+}
+
+/**
+ * Turn a page's text items into text, keeping line breaks (PDF.js marks them
+ * with hasEOL). Joining everything with spaces lost every line break, which
+ * made headings impossible to detect.
+ */
+export function textItemsToText(items: Array<{ str?: string; hasEOL?: boolean }>): string {
+  let out = '';
+  for (const item of items) {
+    if (typeof item.str !== 'string') continue; // marked-content entries
+    out += item.str;
+    out += item.hasEOL ? '\n' : (item.str && !item.str.endsWith(' ') ? ' ' : '');
+  }
+  return out
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export class DocumentProcessor {
   /**
    * Check if a file type is supported
@@ -133,7 +168,7 @@ export class DocumentProcessor {
    * Handles: # markdown, numbered sections, Chapter/Section/Unit/Topic prefixes,
    * and ALL-CAPS short lines (common in handwritten or scan-converted notes).
    */
-  private static extractHeadingsFromText(text: string): {
+  static extractHeadingsFromText(text: string): {
     headings: DetectedHeading[];
     method: 'markdown' | 'heuristic' | 'none';
   } {
@@ -214,33 +249,7 @@ export class DocumentProcessor {
       console.log('PDF.js workerSrc:', pdfjsLib.GlobalWorkerOptions.workerSrc);
       console.log('PDF.js version:', pdfjsLib.version);
       
-      // Try loading the PDF document. If worker/API version mismatch occurs, fallback to local worker
-      try {
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        // proceed only if successful
-        var loadedPdf = pdf;
-      } catch (e) {
-        console.warn('PDF.js initial load error, attempting fallback to local worker...', e);
-
-        // Parse workerSrc to extract worker version if possible
-        try {
-          const workerSrc = pdfjsLib.GlobalWorkerOptions.workerSrc || '';
-          const versionMatch = workerSrc.match(/pdf.js\/(\d+\.\d+\.\d+)\//);
-          const workerVersion = versionMatch ? versionMatch[1] : null;
-          if (workerVersion && pdfjsLib.version && workerVersion !== pdfjsLib.version) {
-            console.warn(`PDF.js API version: ${pdfjsLib.version}, Worker version: ${workerVersion} (mismatch). Using local worker as fallback.`);
-          }
-        } catch (parseErr) {
-          console.warn('Could not parse worker version from workerSrc', parseErr);
-        }
-
-        // Force local worker as a safe fallback and retry
-        pdfjsLib.GlobalWorkerOptions.workerSrc = LOCAL_URL;
-        console.log('PDF.js worker fallback set to local worker:', LOCAL_URL);
-
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        var loadedPdf = pdf;
-      }
+      const loadedPdf = await loadPdfDocument(arrayBuffer);
 
       let fullText = '';
       
@@ -250,11 +259,7 @@ export class DocumentProcessor {
           const page = await (loadedPdf as any).getPage(pageNum);
           const textContent = await page.getTextContent();
           
-          const pageText = textContent.items
-            .map((item: any) => item.str)
-            .join(' ')
-            .replace(/\s+/g, ' ')
-            .trim();
+          const pageText = textItemsToText(textContent.items);
           
           if (pageText) {
             fullText += (fullText ? '\n\n' : '') + pageText;
