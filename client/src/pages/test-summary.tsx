@@ -43,6 +43,7 @@ export default function TestSummary() {
   const [userAnswers, setUserAnswers] = useState<UserAnswer[]>([]);
   const [moduleStats, setModuleStats] = useState<any>(null);
   const [courseStats, setCourseStats] = useState<any>(null);
+  const [testInfo, setTestInfo] = useState<{ course_id: string | null; module_id: string | null; is_exam: boolean } | null>(null);
   const [requestingInsights, setRequestingInsights] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -68,6 +69,7 @@ export default function TestSummary() {
       const statsData = await ApiService.getTestStats(testId!);
       setModuleStats(statsData.module);
       setCourseStats(statsData.course);
+      setTestInfo(statsData.test ?? null);
 
       setLoading(false);
     } catch (error) {
@@ -87,15 +89,25 @@ export default function TestSummary() {
     setRequestingInsights(false);
   };
 
+  const courseId: string | null = testInfo?.course_id ?? courseStats?.course_id ?? null;
+  const moduleId: string | null = testInfo?.module_id ?? result?.module_id ?? null;
+
   const handleRetakeTest = () => {
-    if (result && courseStats) {
-      setLocation(`/courses/${courseStats.course_id}/modules/${result.module_id}/test`);
+    if (!courseId) return;
+    if (testInfo?.is_exam || !moduleId) {
+      setLocation(`/courses/${courseId}/exam`);
+    } else {
+      setLocation(`/courses/${courseId}/modules/${moduleId}/test`);
     }
   };
 
   const handleBackToCourse = () => {
-    if (courseStats) {
-      setLocation(`/courses/${courseStats.course_id}`);
+    if (!courseId) {
+      setLocation('/results');
+    } else if (moduleId && !testInfo?.is_exam) {
+      setLocation(`/courses/${courseId}?module=${moduleId}`);
+    } else {
+      setLocation(`/courses/${courseId}`);
     }
   };
 
@@ -177,7 +189,7 @@ export default function TestSummary() {
               <ArrowLeft className="w-4 h-4" />
               Back to Course
             </Button>
-            <Button onClick={handleRetakeTest} variant="outline" className="gap-2">
+            <Button onClick={handleRetakeTest} disabled={!courseId} variant="outline" className="gap-2">
               <RotateCcw className="w-4 h-4" />
               Retake This Test
             </Button>
