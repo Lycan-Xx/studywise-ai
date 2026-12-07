@@ -20,6 +20,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
 import { Bell, LogOut, User, Settings as SettingsIcon, Save, AlertTriangle, RefreshCw } from "lucide-react";
 import { ApiService } from "@/services/apiService";
+import { UsageCard } from "@/components/settings/UsageCard";
 
 export default function Settings() {
   const { user, signOut, updatePassword } = useAuth();
@@ -410,6 +411,9 @@ ${profileInfo.fullName || 'StudyWise AI User'}`);
           </div>
         </CardContent>
       </Card>
+
+      {/* AI usage and what it cost */}
+      <UsageCard />
 
       {/* Account Settings
       <Card className="shadow-sm border-studywise-gray-200 mb-6">

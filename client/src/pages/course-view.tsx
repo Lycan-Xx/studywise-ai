@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams, useSearch } from 'wouter';
 import { AlertTriangle, ChevronLeft, Loader2, Menu } from 'lucide-react';
 import { useCourseStore } from '../stores/useCourseStore';
@@ -7,7 +7,8 @@ import { ModuleContent } from '../components/course/ModuleContent';
 import { Button } from '../components/ui/button';
 import { Skeleton } from '../components/ui/skeleton';
 import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet';
-import { ApiService } from '../services/apiService';
+import { useModulePerformance } from '@/lib/queries';
+import { useLiveUpdates } from '@/lib/realtime';
 import { useToast } from '@/hooks/use-toast';
 
 export default function CourseView() {
@@ -15,26 +16,29 @@ export default function CourseView() {
   const search = useSearch();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const { currentCourse, modules, isLoadingCourse, isGenerating, loadCourse, refreshModules, retryCourse } = useCourseStore();
+  const { currentCourse, modules, isLoadingCourse, isGenerating, loadCourse, refreshModules, refreshModule, retryCourse } = useCourseStore();
 
   const [loadFailed, setLoadFailed] = useState(false);
-  const [scores, setScores] = useState<Record<string, ModuleScore>>({});
   const [navOpen, setNavOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  // Scores are a nice-to-have; the course still works without them
+  const perfQuery = useModulePerformance(courseId);
+  const scores = useMemo<Record<string, ModuleScore>>(
+    () =>
+      Object.fromEntries(
+        (perfQuery.data ?? []).map((r: any) => [
+          r.module_id,
+          { attempts: Number(r.total_attempts) || 0, average: Number(r.average_score) || 0 },
+        ])
+      ),
+    [perfQuery.data]
+  );
 
   const load = () => {
     if (!courseId) return;
     setLoadFailed(false);
     loadCourse(courseId).catch(() => setLoadFailed(true));
-    ApiService.getModulePerformance(courseId)
-      .then((rows: any[]) =>
-        setScores(
-          Object.fromEntries(
-            rows.map((r) => [r.module_id, { attempts: Number(r.total_attempts) || 0, average: Number(r.average_score) || 0 }])
-          )
-        )
-      )
-      .catch(() => setScores({})); // scores are a nice-to-have; the course still works without them
   };
 
   useEffect(load, [courseId]);
@@ -46,17 +50,27 @@ export default function CourseView() {
   const currentIndex = current ? modules.findIndex((m) => m.id === current.id) : -1;
 
   // Modules are formatted in the background after a course is created (or first
-  // opened); pick up each one as it's ready, for up to 3 minutes.
+  // opened). A live update says when each one is ready, and only that module is
+  // fetched. Without live updates, check every 5 s; with them, every 30 s as a
+  // safety net. Either way, for up to 3 minutes.
   const formatting = courseReady && modules.some((m) => m.format_status === 'pending');
+  const live = useLiveUpdates(formatting, (e) => {
+    if (!courseId) return;
+    if (e.type === 'module_formatted' && e.courseId === courseId) refreshModule(courseId, e.moduleId).catch(() => {});
+    // (Re)connected: catch up on anything finished while not listening
+    if (e.type === 'connected') refreshModules(courseId).catch(() => {});
+  });
   useEffect(() => {
     if (!formatting || !courseId) return;
+    const every = live ? 30_000 : 5000;
+    const limit = (3 * 60_000) / every;
     let polls = 0;
     const timer = setInterval(() => {
-      if (++polls > 36) return clearInterval(timer);
+      if (++polls > limit) return clearInterval(timer);
       refreshModules(courseId).catch(() => {});
-    }, 5000);
+    }, every);
     return () => clearInterval(timer);
-  }, [formatting, courseId]);
+  }, [formatting, courseId, live]);
 
   // Start each module at the top
   useEffect(() => {

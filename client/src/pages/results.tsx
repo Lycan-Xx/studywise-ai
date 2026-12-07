@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { BarChart3, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ApiService } from '@/services/apiService';
+import { useCoursePerformance, useModulePerformance } from '@/lib/queries';
 import { percent, scoreBarTone, scoreTone, timeAgo } from '@/lib/format';
 
 interface CourseResult {
@@ -26,76 +26,38 @@ interface ModuleResult {
   last_attempt_at: string | null;
 }
 
-type ModuleState =
-  | { status: 'loading' }
-  | { status: 'error' }
-  | { status: 'loaded'; modules: ModuleResult[] };
-
 const num = (v: unknown) => Number(v) || 0;
 
 export default function Results() {
   const [, setLocation] = useLocation();
-  const [courses, setCourses] = useState<CourseResult[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
+  const perfQuery = useCoursePerformance();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [moduleState, setModuleState] = useState<Record<string, ModuleState>>({});
 
-  const load = async () => {
-    setLoading(true);
-    setLoadError(false);
-    try {
-      const data = await ApiService.getCoursePerformance();
-      const rows: CourseResult[] = (Array.isArray(data) ? data : []).map((c: any) => ({
-        ...c,
-        total_modules: num(c.total_modules),
-        modules_tested: num(c.modules_tested),
-        overall_average_score: num(c.overall_average_score),
-        total_tests_taken: num(c.total_tests_taken),
-      }));
-      // Studied courses first (most recent first), then courses not started yet
-      rows.sort((a, b) => {
-        if (!!a.total_tests_taken !== !!b.total_tests_taken) return a.total_tests_taken ? -1 : 1;
-        return new Date(b.last_studied_at).getTime() - new Date(a.last_studied_at).getTime();
-      });
-      setCourses(rows);
-    } catch {
-      setLoadError(true);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const courses = useMemo(() => {
+    const rows: CourseResult[] = (perfQuery.data ?? []).map((c: any) => ({
+      ...c,
+      total_modules: num(c.total_modules),
+      modules_tested: num(c.modules_tested),
+      overall_average_score: num(c.overall_average_score),
+      total_tests_taken: num(c.total_tests_taken),
+    }));
+    // Studied courses first (most recent first), then courses not started yet
+    return rows.sort((a, b) => {
+      if (!!a.total_tests_taken !== !!b.total_tests_taken) return a.total_tests_taken ? -1 : 1;
+      return new Date(b.last_studied_at).getTime() - new Date(a.last_studied_at).getTime();
+    });
+  }, [perfQuery.data]);
 
-  useEffect(() => {
-    load();
-  }, []);
-
-  const loadModules = async (courseId: string) => {
-    setModuleState((s) => ({ ...s, [courseId]: { status: 'loading' } }));
-    try {
-      const data = await ApiService.getModulePerformance(courseId);
-      const modules: ModuleResult[] = (Array.isArray(data) ? data : []).map((m: any) => ({
-        ...m,
-        total_attempts: num(m.total_attempts),
-        average_score: num(m.average_score),
-        best_score: num(m.best_score),
-      }));
-      setModuleState((s) => ({ ...s, [courseId]: { status: 'loaded', modules } }));
-    } catch {
-      setModuleState((s) => ({ ...s, [courseId]: { status: 'error' } }));
-    }
-  };
+  // Cached scores stay on screen while they refresh, and if a refresh fails
+  const loading = perfQuery.isPending;
+  const loadError = perfQuery.isError && !perfQuery.data;
+  const load = () => void perfQuery.refetch();
 
   const toggle = (courseId: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
-      if (next.has(courseId)) {
-        next.delete(courseId);
-      } else {
-        next.add(courseId);
-        const state = moduleState[courseId];
-        if (!state || state.status === 'error') loadModules(courseId);
-      }
+      if (next.has(courseId)) next.delete(courseId);
+      else next.add(courseId);
       return next;
     });
   };
@@ -159,7 +121,6 @@ export default function Results() {
         {courses.map((course) => {
           const isOpen = expanded.has(course.course_id);
           const started = course.total_tests_taken > 0;
-          const state = moduleState[course.course_id];
           const panelId = `modules-${course.course_id}`;
 
           return (
@@ -200,61 +161,7 @@ export default function Results() {
 
               {isOpen && (
                 <div id={panelId} className="border-t border-studywise-gray-100">
-                  {!state || state.status === 'loading' ? (
-                    <div className="space-y-3 px-5 py-4" aria-busy="true">
-                      {[0, 1, 2].map((i) => (
-                        <div key={i} className="flex items-center justify-between">
-                          <Skeleton className="h-4 w-1/2" />
-                          <Skeleton className="h-4 w-10" />
-                        </div>
-                      ))}
-                    </div>
-                  ) : state.status === 'error' ? (
-                    <p className="px-5 py-4 text-sm text-studywise-gray-500">
-                      Could not load modules.{' '}
-                      <button onClick={() => loadModules(course.course_id)} className="text-primary underline underline-offset-2">
-                        Try again
-                      </button>
-                    </p>
-                  ) : state.modules.length === 0 ? (
-                    <p className="px-5 py-4 text-sm text-studywise-gray-500">This course has no modules.</p>
-                  ) : (
-                    <ul className="divide-y divide-studywise-gray-100">
-                      {state.modules.map((m, i) => {
-                        const tested = m.total_attempts > 0;
-                        const testHref = `/courses/${course.course_id}/modules/${m.module_id}/test`;
-                        return (
-                          <li key={m.module_id} className="flex items-center gap-4 px-5 py-3">
-                            <span className="w-5 text-xs font-medium text-studywise-gray-400">{m.module_order ?? i + 1}</span>
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm text-studywise-gray-900">{m.module_title}</p>
-                              <p className="text-xs text-studywise-gray-500">
-                                {tested
-                                  ? `${m.total_attempts} ${m.total_attempts === 1 ? 'attempt' : 'attempts'} · best ${Math.round(m.best_score)}% · ${timeAgo(m.last_attempt_at)}`
-                                  : 'Not tested yet'}
-                              </p>
-                            </div>
-                            {tested && (
-                              <div className="hidden w-24 sm:block" aria-hidden="true">
-                                <div className="h-1.5 rounded-full bg-studywise-gray-100">
-                                  <div
-                                    className={`h-1.5 rounded-full ${scoreBarTone(m.average_score)}`}
-                                    style={{ width: `${Math.min(100, m.average_score)}%` }}
-                                  />
-                                </div>
-                              </div>
-                            )}
-                            <span className={`w-12 text-right text-sm font-semibold ${tested ? scoreTone(m.average_score) : 'text-studywise-gray-300'}`}>
-                              {tested ? `${Math.round(m.average_score)}%` : '—'}
-                            </span>
-                            <Link href={testHref} className="w-16 text-right text-sm text-primary hover:underline underline-offset-2">
-                              {tested ? 'Retake' : 'Take test'}
-                            </Link>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
+                  <ModuleList courseId={course.course_id} />
                 </div>
               )}
             </li>
@@ -262,6 +169,77 @@ export default function Results() {
         })}
       </ul>
     </PageShell>
+  );
+}
+
+/** One course's module scores, loaded (and cached) when the course is expanded */
+function ModuleList({ courseId }: { courseId: string }) {
+  const query = useModulePerformance(courseId);
+  const modules: ModuleResult[] = (query.data ?? []).map((m: any) => ({
+    ...m,
+    total_attempts: num(m.total_attempts),
+    average_score: num(m.average_score),
+    best_score: num(m.best_score),
+  }));
+
+  return (
+    <>
+      {query.isPending ? (
+        <div className="space-y-3 px-5 py-4" aria-busy="true">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center justify-between">
+              <Skeleton className="h-4 w-1/2" />
+              <Skeleton className="h-4 w-10" />
+            </div>
+          ))}
+        </div>
+      ) : !query.data ? (
+        <p className="px-5 py-4 text-sm text-studywise-gray-500">
+          Could not load modules.{' '}
+          <button onClick={() => void query.refetch()} className="text-primary underline underline-offset-2">
+            Try again
+          </button>
+        </p>
+      ) : modules.length === 0 ? (
+        <p className="px-5 py-4 text-sm text-studywise-gray-500">This course has no modules.</p>
+      ) : (
+        <ul className="divide-y divide-studywise-gray-100">
+          {modules.map((m, i) => {
+            const tested = m.total_attempts > 0;
+            const testHref = `/courses/${courseId}/modules/${m.module_id}/test`;
+            return (
+              <li key={m.module_id} className="flex items-center gap-4 px-5 py-3">
+                <span className="w-5 text-xs font-medium text-studywise-gray-400">{m.module_order ?? i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm text-studywise-gray-900">{m.module_title}</p>
+                  <p className="text-xs text-studywise-gray-500">
+                    {tested
+                      ? `${m.total_attempts} ${m.total_attempts === 1 ? 'attempt' : 'attempts'} · best ${Math.round(m.best_score)}% · ${timeAgo(m.last_attempt_at)}`
+                      : 'Not tested yet'}
+                  </p>
+                </div>
+                {tested && (
+                  <div className="hidden w-24 sm:block" aria-hidden="true">
+                    <div className="h-1.5 rounded-full bg-studywise-gray-100">
+                      <div
+                        className={`h-1.5 rounded-full ${scoreBarTone(m.average_score)}`}
+                        style={{ width: `${Math.min(100, m.average_score)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+                <span className={`w-12 text-right text-sm font-semibold ${tested ? scoreTone(m.average_score) : 'text-studywise-gray-300'}`}>
+                  {tested ? `${Math.round(m.average_score)}%` : '—'}
+                </span>
+                <Link href={testHref} className="w-16 text-right text-sm text-primary hover:underline underline-offset-2">
+                  {tested ? 'Retake' : 'Take test'}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
   );
 }
 

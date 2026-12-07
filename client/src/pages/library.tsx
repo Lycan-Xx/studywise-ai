@@ -18,6 +18,7 @@ import { CourseCard, CourseCardSkeleton } from '@/components/course/CourseCard';
 import { useCoursesWithProgress, type CourseWithProgress } from '@/hooks/use-courses-with-progress';
 import { useToast } from '@/hooks/use-toast';
 import { ApiService } from '@/services/apiService';
+import { refreshCourse } from '@/lib/queries';
 
 /** Show the search box once there are enough courses for it to help. */
 const SEARCH_THRESHOLD = 6;
@@ -58,6 +59,7 @@ export default function Library() {
     setBusyId(course.id);
     try {
       await ApiService.retryCourseGeneration(course.id);
+      refreshCourse(course.id);
       await reload();
       toast({ title: 'Modules rebuilt', description: course.title });
     } catch {

@@ -32,6 +32,14 @@ app.use(requestLogger());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+// Browsers may keep API responses but must check them with the server before
+// reuse. Express sends an ETag, so unchanged data comes back as an empty
+// 304 instead of the whole payload. "private" keeps shared caches out.
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET') res.set('Cache-Control', 'private, no-cache');
+  next();
+});
+
 // API routes
 app.use('/api', router);
 
