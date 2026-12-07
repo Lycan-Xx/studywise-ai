@@ -11,3 +11,6 @@ vite.config.ts.*
 
 
 .replit
+# OCR benchmark: real handouts/notes stay local (copyright, privacy)
+benchmark/samples/
+benchmark/results/
