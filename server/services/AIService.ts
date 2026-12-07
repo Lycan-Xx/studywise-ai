@@ -1107,13 +1107,26 @@ Rules for conceptExplanations:
     try {
       const response = await this.executeWithFailover(prompt);
       const jsonMatch = response.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        // Ensure conceptExplanations always exists even if AI omits it
-        if (!parsed.conceptExplanations) parsed.conceptExplanations = [];
-        return parsed;
-      }
-      return this.generateBasicInsights(testResult);
+      if (!jsonMatch) return this.generateBasicInsights(testResult);
+
+      const parsed = JSON.parse(jsonMatch[0]);
+      const basic = this.generateBasicInsights(testResult);
+      const strings = (v: unknown, fallback: string[]): string[] =>
+        Array.isArray(v) && v.length > 0 ? v.map(String) : fallback;
+
+      // Callers .join() and JSON.stringify these fields, so every one must exist
+      // with the right type even when the model omits or mangles some.
+      return {
+        overallPerformance:
+          typeof parsed.overallPerformance === "string" && parsed.overallPerformance
+            ? parsed.overallPerformance
+            : basic.overallPerformance,
+        strengths: strings(parsed.strengths, basic.strengths),
+        weaknesses: strings(parsed.weaknesses, basic.weaknesses),
+        studyRecommendations: strings(parsed.studyRecommendations, basic.studyRecommendations),
+        focusAreas: strings(parsed.focusAreas, basic.focusAreas),
+        conceptExplanations: Array.isArray(parsed.conceptExplanations) ? parsed.conceptExplanations : [],
+      };
     } catch {
       return this.generateBasicInsights(testResult);
     }
