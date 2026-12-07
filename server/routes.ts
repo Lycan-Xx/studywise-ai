@@ -3,28 +3,75 @@ import { CourseController } from './controllers/CourseController.js';
 import { ModuleTestController } from './controllers/ModuleTestController.js';
 import { ResultsController } from './controllers/ResultsController.js';
 import { IngestController } from './controllers/IngestController.js';
+import { createHash } from 'node:crypto';
 import { supabase } from './lib/supabase.js';
+import { runWithUsage, featureForRoute } from './lib/usage.js';
 
 const router = Router();
 
-// Validate the Supabase JWT from the Authorization header
-const authMiddleware = async (req: any & { user?: { id: string; email: string; user_metadata?: Record<string, any> } }, res: any, next: any) => {
+type AuthUser = { id: string; email: string; user_metadata?: Record<string, any> };
+
+// Validated tokens, so most requests skip the round trip to Supabase Auth
+// (~0.3 s from Render). An entry lives 5 minutes at most and never past the
+// token's own expiry; a signed-out session keeps working for at most that long.
+const TOKEN_CACHE_MS = 5 * 60 * 1000;
+const tokenCache = new Map<string, { user: AuthUser; until: number }>();
+
+function tokenExpiry(token: string): number {
+  try {
+    const exp = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).exp;
+    return typeof exp === 'number' ? exp * 1000 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function userForToken(token: string): Promise<AuthUser | null> {
+  const key = createHash('sha256').update(token).digest('base64url');
+  const now = Date.now();
+  const hit = tokenCache.get(key);
+  if (hit && hit.until > now) return hit.user;
+
+  const { data: { user }, error } = await supabase.auth.getUser(token);
+  if (error || !user) {
+    tokenCache.delete(key);
+    return null;
+  }
+  const until = Math.min(now + TOKEN_CACHE_MS, tokenExpiry(token) || now);
+  if (until > now) {
+    if (tokenCache.size > 5000) tokenCache.clear();
+    tokenCache.set(key, { user: user as AuthUser, until });
+  }
+  return user as AuthUser;
+}
+
+// Validate the Supabase JWT from the Authorization header, then run the rest of
+// the request inside a usage context so AI calls are logged against this user.
+const authMiddleware = async (req: any & { user?: AuthUser }, res: any, next: any) => {
   const authHeader = req.headers['authorization'] as string;
   if (!authHeader?.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Missing or invalid Authorization header' });
   }
 
-  const token = authHeader.slice(7);
+  let user: AuthUser | null;
   try {
-    const { data: { user }, error } = await supabase.auth.getUser(token);
-    if (error || !user) {
-      return res.status(401).json({ error: 'Invalid or expired token' });
-    }
-    req.user = user as { id: string; email: string; user_metadata?: Record<string, any> };
-    next();
+    user = await userForToken(authHeader.slice(7));
   } catch (err) {
     return res.status(401).json({ error: 'Token validation failed' });
   }
+  if (!user) {
+    return res.status(401).json({ error: 'Invalid or expired token' });
+  }
+  req.user = user;
+  runWithUsage(
+    {
+      userId: user.id,
+      feature: featureForRoute(req.method, req.path),
+      courseId: req.params?.courseId,
+      testId: req.params?.testId,
+    },
+    next
+  );
 };
 
 // ============================================================================

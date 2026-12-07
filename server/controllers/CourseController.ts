@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { supabase } from '../lib/supabase';
 import { aiService } from '../services/AIService';
+import { formatCourse, needsFormatting, tidyText } from '../services/formatting/ModuleFormatter.js';
 
 
 
@@ -95,7 +96,10 @@ export class CourseController {
           .eq('id', course.id)
           .single();
 
-        return res.json(updatedCourse);
+        res.json(updatedCourse);
+        // Readable versions of the new modules, in the background
+        void formatCourse(updatedCourse?.id ?? req.params.courseId, req.user!.id).catch((err) => console.error('Formatting failed:', err));
+        return;
       } catch (aiError) {
         // Fallback: Create single module with full content
         const fallbackModule = {
@@ -126,7 +130,10 @@ export class CourseController {
           .eq('id', course.id)
           .single();
 
-        return res.json(updatedCourse);
+        res.json(updatedCourse);
+        // Readable versions of the new modules, in the background
+        void formatCourse(updatedCourse?.id ?? req.params.courseId, req.user!.id).catch((err) => console.error('Formatting failed:', err));
+        return;
       }
     } catch (error) {
       console.error('Generate course error:', error);
@@ -191,7 +198,20 @@ export class CourseController {
 
       if (error) throw error;
 
-      return res.json(modules || []);
+      // Courses created before formatting existed get formatted on first open.
+      // Until a module's formatted version is ready, send a tidied version of it.
+      const rows = (modules || []) as any[];
+      const formattingSupported = rows.length > 0 && 'format_status' in rows[0];
+      const pending = formattingSupported && rows.some(needsFormatting);
+      if (pending) void formatCourse(courseId, userId!).catch((err) => console.error('Formatting failed:', err));
+
+      return res.json(
+        rows.map((m) => ({
+          ...m,
+          format_status: formattingSupported && needsFormatting(m) ? 'pending' : m.format_status ?? null,
+          display_content: m.formatted_content || tidyText(m.content ?? ''),
+        }))
+      );
     } catch (error) {
       return res.status(500).json({ message: 'Failed to fetch modules' });
     }
@@ -326,7 +346,10 @@ export class CourseController {
           .select()
           .single();
 
-        return res.json(updatedCourse);
+        res.json(updatedCourse);
+        // Readable versions of the new modules, in the background
+        void formatCourse(updatedCourse?.id ?? req.params.courseId, req.user!.id).catch((err) => console.error('Formatting failed:', err));
+        return;
       } catch (aiError) {
         console.error('Retry AI parsing error, using fallback:', aiError);
         
@@ -355,7 +378,10 @@ export class CourseController {
           .select()
           .single();
 
-        return res.json(updatedCourse);
+        res.json(updatedCourse);
+        // Readable versions of the new modules, in the background
+        void formatCourse(updatedCourse?.id ?? req.params.courseId, req.user!.id).catch((err) => console.error('Formatting failed:', err));
+        return;
       }
     } catch (error) {
       console.error('Retry generation error:', error);

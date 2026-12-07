@@ -106,6 +106,11 @@ const MIGRATIONS: Array<{ file: string; checks: Array<[string, string]> }> = [
     checks: [['tests', 'course_id'], ['tests', 'is_exam'], ['test_results', 'course_id']],
   },
   { file: '20261207130000_ingest_jobs.sql', checks: [['ingest_jobs', 'id'], ['ingest_pages', 'page_number']] },
+  { file: '20261208090000_ai_usage_log.sql', checks: [['ai_usage_log', 'list_cost_usd']] },
+  {
+    file: '20261208090100_study_quality.sql',
+    checks: [['modules', 'format_status'], ['test_results', 'insights_status'], ['user_answers', 'flagged']],
+  },
 ];
 
 async function checkDatabase(): Promise<CheckResult[]> {

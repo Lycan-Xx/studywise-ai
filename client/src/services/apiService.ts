@@ -32,6 +32,11 @@ export class ApiService {
     return endpoint;
   }
 
+  /** Keep the API server awake (Render's free plan sleeps after 15 idle minutes). Never throws. */
+  static ping(): void {
+    fetch(this.getFullUrl('/health'), { cache: 'no-store' }).catch(() => {});
+  }
+
   private static async getAuthHeaders(): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -220,10 +225,16 @@ export class ApiService {
     testId: string;
     answers: Record<string, string>;
     timeSpent: number;
+    /** Seconds per question, by question id */
+    questionTimes?: Record<string, number>;
+    /** Ids of questions flagged as unsure */
+    flagged?: string[];
   }): Promise<any> {
     const response = await this.post(`/api/tests/${data.testId}/submit`, {
       answers: data.answers,
-      timeSpent: data.timeSpent
+      timeSpent: data.timeSpent,
+      questionTimes: data.questionTimes,
+      flagged: data.flagged,
     });
     if (!response.ok) throw new Error('Failed to submit test');
     return response.json();

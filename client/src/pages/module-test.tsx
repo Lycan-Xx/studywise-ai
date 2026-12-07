@@ -6,7 +6,7 @@ import { useToast } from '@/hooks/use-toast';
 import { ApiService } from '@/services/apiService';
 import { useCourseStore } from '@/stores/useCourseStore';
 import { TestPreviewModal } from '@/components/test/TestPreviewModal';
-import { TestTakingOverlay } from '@/components/test/TestTakingOverlay';
+import { TestTakingOverlay, type SubmitDetails } from '@/components/test/TestTakingOverlay';
 
 interface Question {
   id: string;
@@ -95,12 +95,14 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
     setLocation(courseHref);
   };
 
-  const handleTestSubmit = async (answers: Record<string, string>, timeSpent: number) => {
+  const handleTestSubmit = async (answers: Record<string, string>, timeSpent: number, details?: SubmitDetails) => {
     try {
       await ApiService.submitTest({
         testId: test.id,
         answers,
-        timeSpent
+        timeSpent,
+        questionTimes: details?.questionTimes,
+        flagged: details?.flagged,
       });
 
       // Navigate to test summary
@@ -109,9 +111,10 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
       console.error('Failed to submit test:', err);
       toast({
         title: 'Submission failed',
-        description: 'Failed to save your test results. Please try again.',
+        description: 'Your answers were not saved. Check your connection and press Submit again.',
         variant: 'destructive',
       });
+      throw err; // lets the test screen re-enable the Submit button
     }
   };
 

@@ -47,7 +47,7 @@ PDF pages: export them as images first (any PDF viewer, or
 | `gemini:gemini-2.5-flash-lite` | Gemini 2.5 Flash-Lite | Google AI Studio (free tier) | Cheapest; should be enough for clean print |
 | `gemini:gemini-2.5-flash` | Gemini 2.5 Flash | Google AI Studio (free tier) | Stronger on handwriting |
 | `openrouter:google/gemini-2.5-flash-lite` | same | OpenRouter (paid, your $8) | Same model when the free tier is exhausted |
-| `openrouter:google/gemini-2.5-flash` | same | OpenRouter (paid) | ″ |
+| `openrouter:deepseek/deepseek-v4.1-flash` | DeepSeek V4.1 Flash | OpenRouter (paid) | Cheap vision model (Dec 2026); `google/gemini-2.5-flash` was withdrawn from OpenRouter |
 | `openrouter:qwen/qwen2.5-vl-72b-instruct` | Qwen2.5-VL 72B | OpenRouter (paid) | Strong open vision model, independent second opinion |
 | `mistral:mistral-ocr-latest` | Mistral OCR | Mistral API (needs `MISTRAL_API_KEY`) | Dedicated OCR model; strong handwriting claims |
 

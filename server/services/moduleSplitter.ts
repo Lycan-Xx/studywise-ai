@@ -98,8 +98,11 @@ function splitAtHeadings(content: string, headings: HeadingHint[]): Section[] | 
     let idx = content.indexOf(text, cursor);
     if (idx === -1 && h.position >= cursor && h.position < content.length) idx = h.position;
     if (idx === -1) continue;
-    anchors.push({ title: text, start: idx });
     cursor = idx + text.length;
+    // A Markdown heading ("## Title") starts at its line, not at the title text
+    const lineStart = content.lastIndexOf('\n', idx - 1) + 1;
+    if (/^#{1,6}[ \t]+$/.test(content.slice(lineStart, idx))) idx = lineStart;
+    anchors.push({ title: text, start: idx });
   }
   if (anchors.length < 2) return null;
 

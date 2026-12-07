@@ -1,5 +1,6 @@
 // Ensure environment variables are loaded first
 import "../config.js";
+import { recordAiCall } from '../lib/usage.js';
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { createHash } from "crypto";
@@ -293,72 +294,12 @@ class MultiProviderAIService {
         maxTokens: 1_000_000,   // 1M context — full docs in a single call
       });
 
-      // Llama 4 Scout — 10M context, ideal for very long documents (15-20 pages = ~30K-50K tokens)
-      this.providers.set("or-llama-4-scout", {
-        name: "Llama 4 Scout 10M ctx (OpenRouter :free)",
-        available: true,
-        requestCount: 0,
-        lastReset: Date.now(),
-        maxRequests: 20,      // 20 RPM on OpenRouter free
-        resetInterval: 60 * 1000,
-        priority: 2,
-        costPerToken: 0,
-        maxTokens: 10_000_000,
-      });
+      // The free OpenRouter models listed here before (Llama 4 Scout, DeepSeek R1,
+      // Qwen3 235B, GPT-OSS 120B, Llama 3.3 70B — all ":free") were withdrawn by
+      // Dec 2026; failing over to them only wasted retries. Free fallbacks now
+      // come from Gemini, Cerebras and Groq directly.
 
-      // DeepSeek R1 free — best free reasoning model, 128K context
-      this.providers.set("or-deepseek-r1", {
-        name: "DeepSeek R1 (OpenRouter :free)",
-        available: true,
-        requestCount: 0,
-        lastReset: Date.now(),
-        maxRequests: 20,
-        resetInterval: 60 * 1000,
-        priority: 3,
-        costPerToken: 0,
-        maxTokens: 128_000,
-      });
-
-      // Qwen3 235B — best free general/coding model, 128K context
-      this.providers.set("or-qwen3-235b", {
-        name: "Qwen3 235B (OpenRouter :free)",
-        available: true,
-        requestCount: 0,
-        lastReset: Date.now(),
-        maxRequests: 20,
-        resetInterval: 60 * 1000,
-        priority: 3,
-        costPerToken: 0,
-        maxTokens: 128_000,
-      });
-
-      // GPT-OSS 120B — OpenAI's open-weight model, 131K context, strong general capability
-      this.providers.set("or-gpt-oss-120b", {
-        name: "GPT-OSS 120B (OpenRouter :free)",
-        available: true,
-        requestCount: 0,
-        lastReset: Date.now(),
-        maxRequests: 20,
-        resetInterval: 60 * 1000,
-        priority: 4,
-        costPerToken: 0,
-        maxTokens: 131_000,
-      });
-
-      // Llama 3.3 70B — reliable fallback, widely available free
-      this.providers.set("or-llama-3.3-70b", {
-        name: "Llama 3.3 70B Instruct (OpenRouter :free)",
-        available: true,
-        requestCount: 0,
-        lastReset: Date.now(),
-        maxRequests: 20,
-        resetInterval: 60 * 1000,
-        priority: 5,
-        costPerToken: 0,
-        maxTokens: 128_000,
-      });
-
-      log.debug("✅ OpenRouter initialized: DeepSeek V4 Flash (paid, priority) + 5 free models (Llama 4 Scout 10M + DeepSeek R1 + Qwen3 235B + GPT-OSS 120B + Llama 3.3 70B)");
+      log.debug("✅ OpenRouter initialized: DeepSeek V4 Flash (paid, priority)");
     } else {
       log.debug("ℹ️ OPENROUTER_API_KEY not set — OpenRouter free models disabled");
     }
@@ -417,6 +358,12 @@ class MultiProviderAIService {
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 30_000);
+    const started = Date.now();
+    let recorded = false;
+    const record = (call: { inputTokens?: number; outputTokens?: number; ok: boolean; error?: string }) => {
+      recorded = true;
+      recordAiCall({ provider: "gemini", model: modelName, latencyMs: Date.now() - started, ...call });
+    };
 
     try {
       const response = await fetch(
@@ -440,11 +387,20 @@ class MultiProviderAIService {
 
       if (!response.ok) {
         const err = await response.text().catch(() => response.statusText);
+        record({ ok: false, error: `HTTP ${response.status}` });
         throw new Error(`Gemini API error ${response.status}: ${err}`);
       }
 
       const data = await response.json();
       const candidate = data?.candidates?.[0];
+      const meta = data?.usageMetadata;
+      record({
+        inputTokens: meta?.promptTokenCount,
+        // thinking tokens are billed as output
+        outputTokens: (meta?.candidatesTokenCount ?? 0) + (meta?.thoughtsTokenCount ?? 0),
+        ok: candidate?.finishReason !== "MAX_TOKENS" && !!candidate?.content?.parts?.[0]?.text,
+        error: candidate?.finishReason === "MAX_TOKENS" ? "truncated" : undefined,
+      });
       if (candidate?.finishReason === "MAX_TOKENS") {
         throw new Error(`Response truncated: Gemini output exceeded ${MAX_OUTPUT_TOKENS} tokens`);
       }
@@ -455,6 +411,7 @@ class MultiProviderAIService {
       return text;
     } catch (error) {
       clearTimeout(timeoutId);
+      if (!recorded) record({ ok: false, error: error instanceof Error ? error.message : String(error) });
       if (error instanceof Error && error.name === "AbortError") {
         throw new Error("Request timeout: Gemini API did not respond within 30 s");
       }
@@ -534,6 +491,14 @@ class MultiProviderAIService {
   ): Promise<string> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const provider = /openrouter/.test(baseUrl) ? "openrouter" : /groq/.test(baseUrl) ? "groq"
+      : /cerebras/.test(baseUrl) ? "cerebras" : /deepseek/.test(baseUrl) ? "deepseek" : new URL(baseUrl).hostname;
+    const started = Date.now();
+    let recorded = false;
+    const record = (call: { inputTokens?: number; outputTokens?: number; reportedCostUsd?: number; ok: boolean; error?: string }) => {
+      recorded = true;
+      recordAiCall({ provider, model, latencyMs: Date.now() - started, ...call });
+    };
 
     try {
       const response = await fetch(`${baseUrl}/chat/completions`, {
@@ -557,6 +522,7 @@ class MultiProviderAIService {
 
       if (!response.ok) {
         const err = await response.text().catch(() => response.statusText);
+        record({ ok: false, error: `HTTP ${response.status}` });
         throw new Error(`API error ${response.status}: ${err}`);
       }
 
@@ -565,6 +531,15 @@ class MultiProviderAIService {
 
       const choice = data?.choices?.[0];
       const content = choice?.message?.content;
+      const usage = data?.usage;
+      const empty = typeof content !== "string" || content.length === 0;
+      record({
+        inputTokens: usage?.prompt_tokens,
+        outputTokens: usage?.completion_tokens,
+        reportedCostUsd: typeof usage?.cost === "number" ? usage.cost : undefined,
+        ok: !empty && choice?.finish_reason !== "length",
+        error: empty ? "empty completion" : choice?.finish_reason === "length" ? "truncated" : undefined,
+      });
       if (typeof content !== "string" || content.length === 0) {
         throw new Error("Invalid response format: empty completion");
       }
@@ -574,6 +549,7 @@ class MultiProviderAIService {
       return content;
     } catch (error) {
       clearTimeout(timeoutId);
+      if (!recorded) record({ ok: false, error: error instanceof Error ? error.message : String(error) });
       if (error instanceof Error && error.name === "AbortError") {
         throw new Error(`Request timeout after ${timeoutMs / 1000}s`);
       }
@@ -645,14 +621,9 @@ class MultiProviderAIService {
       throw new Error("OpenRouter API key not configured");
     }
 
-    // :free suffix = free-tier routing. Paid entries (no suffix) bill your credits.
+    // Paid models bill your OpenRouter credit (":free" models would not).
     const modelMap: Record<string, string> = {
       "or-deepseek-v4-flash": "deepseek/deepseek-v4-flash", // paid — priority text provider
-      "or-llama-4-scout": "meta-llama/llama-4-scout:free",
-      "or-deepseek-r1": "deepseek/deepseek-r1:free",
-      "or-qwen3-235b": "qwen/qwen3-235b-a22b:free",
-      "or-gpt-oss-120b": "openai/gpt-oss-120b:free",
-      "or-llama-3.3-70b": "meta-llama/llama-3.3-70b-instruct:free",
     };
     const model = modelMap[providerId];
     if (!model) throw new Error(`Unknown OpenRouter provider: ${providerId}`);
@@ -671,7 +642,7 @@ class MultiProviderAIService {
         "X-Title": appName,
       },
       60_000,  // OpenRouter free tier can be slower — 60 s timeout
-      isPaid ? PAID_OPENROUTER_OPTIONS : {}
+      { ...(isPaid ? PAID_OPENROUTER_OPTIONS : {}), usage: { include: true } }
     );
   }
 
@@ -1048,131 +1019,23 @@ Generate ${questionCount} questions now:`;
     return { text: sourceText, offset: 0, length: 0 };
   }
 
-  async generateTestInsights(testResult: {
-    score: number;
-    totalQuestions: number;
-    questions: GeneratedQuestion[];
-    userAnswers: Record<string, string>;
-    correctAnswers: Record<string, string>;
-    testTitle: string;
-    sourceContent: string;
-  }): Promise<{
-    overallPerformance: string;
-    strengths: string[];
-    weaknesses: string[];
-    studyRecommendations: string[];
-    focusAreas: string[];
-    conceptExplanations: Array<{
-      concept: string;
-      originalText: string;
-      plainExplanation: string;
-      example: string;
-    }>;
-  }> {
-    const wrongQuestions = testResult.questions.filter(
-      q => testResult.userAnswers[q.id] !== testResult.correctAnswers[q.id]
-    );
-
-    const prompt = `Analyze this test performance and provide actionable insights.
-
-PERFORMANCE SUMMARY:
-- Score: ${testResult.score}% (${testResult.totalQuestions - wrongQuestions.length}/${testResult.totalQuestions} correct)
-- Test: ${testResult.testTitle}
-
-INCORRECT QUESTIONS (up to 3):
-${wrongQuestions
-  .slice(0, 3)
-  .map(
-    (q, i) => `${i + 1}. Question: ${q.question}
-   Correct Answer: ${testResult.correctAnswers[q.id]}
-   Student's Answer: ${testResult.userAnswers[q.id] || "Not answered"}
-   Source text: ${(q.sourceText ?? "").substring(0, 200)}`
-  )
-  .join("\n\n")}
-
-Return JSON ONLY — no preamble, no markdown:
-{
-  "overallPerformance": "Clear, honest one-sentence assessment",
-  "strengths": ["2-3 specific things the student demonstrated well"],
-  "weaknesses": ["2-3 specific gaps to address"],
-  "studyRecommendations": ["3-4 concrete, actionable study strategies"],
-  "focusAreas": ["2-3 specific topics to revisit"],
-  "conceptExplanations": [
-    {
-      "concept": "Name of the concept the student got wrong (short, max 6 words)",
-      "originalText": "The exact source sentence this question was based on",
-      "plainExplanation": "What this concept means in plain language — 2-3 sentences, no jargon, written for someone encountering it for the first time",
-      "example": "A concrete real-world example that makes this concept stick. Be specific — name actual things, places, or scenarios."
+  /**
+   * Run a prompt that asks for a JSON object through the provider chain and
+   * return the parsed object. Used by features with their own prompts (test
+   * analysis, module formatting). Throws if no provider returns valid JSON.
+   */
+  async completeJson<T = any>(prompt: string, attempts = 2): Promise<T> {
+    let lastError: unknown;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        const parsed = this.parseAIResponse(await this.executeWithFailover(prompt));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as T;
+        lastError = new Error("AI reply was not a JSON object");
+      } catch (err) {
+        lastError = err;
+      }
     }
-  ]
-}
-
-Rules for conceptExplanations:
-- One entry per wrong question (max 3)
-- plainExplanation must NOT use the same wording as originalText — it should be a fresh, simple restatement
-- example must be concrete, not abstract ("e.g. a car engine converts chemical energy in petrol to kinetic energy" not "e.g. energy conversion in everyday life")`;
-
-    try {
-      const response = await this.executeWithFailover(prompt);
-      const jsonMatch = response.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) return this.generateBasicInsights(testResult);
-
-      const parsed = JSON.parse(jsonMatch[0]);
-      const basic = this.generateBasicInsights(testResult);
-      const strings = (v: unknown, fallback: string[]): string[] =>
-        Array.isArray(v) && v.length > 0 ? v.map(String) : fallback;
-
-      // Callers .join() and JSON.stringify these fields, so every one must exist
-      // with the right type even when the model omits or mangles some.
-      return {
-        overallPerformance:
-          typeof parsed.overallPerformance === "string" && parsed.overallPerformance
-            ? parsed.overallPerformance
-            : basic.overallPerformance,
-        strengths: strings(parsed.strengths, basic.strengths),
-        weaknesses: strings(parsed.weaknesses, basic.weaknesses),
-        studyRecommendations: strings(parsed.studyRecommendations, basic.studyRecommendations),
-        focusAreas: strings(parsed.focusAreas, basic.focusAreas),
-        conceptExplanations: Array.isArray(parsed.conceptExplanations) ? parsed.conceptExplanations : [],
-      };
-    } catch {
-      return this.generateBasicInsights(testResult);
-    }
-  }
-
-  private generateBasicInsights(testResult: any) {
-    const { score, totalQuestions } = testResult;
-    const wrongCount = totalQuestions - Math.floor((score / 100) * totalQuestions);
-
-    return {
-      overallPerformance:
-        score >= 90 ? "Excellent — strong mastery of the material" :
-        score >= 80 ? "Good — solid understanding with minor gaps" :
-        score >= 70 ? "Satisfactory — room for improvement in several areas" :
-        score >= 60 ? "Below average — focused study needed" :
-                      "Needs significant review — revisit core concepts",
-      strengths: score >= 70
-        ? ["Good comprehension of key concepts", `Correctly answered ${totalQuestions - wrongCount} questions`, "Showed engagement with the material"]
-        : ["Completed the full assessment", "Identified areas needing improvement"],
-      weaknesses: wrongCount > 0
-        ? [`Missed ${wrongCount}/${totalQuestions} questions`, "Some key concepts need reinforcement",
-           score < 60 ? "Fundamental understanding needs strengthening" : "Minor knowledge gaps remain"]
-        : ["No significant weaknesses identified"],
-      studyRecommendations: [
-        "Review explanations for all incorrect answers",
-        "Summarise missed concepts in your own words",
-        "Practice similar question types",
-        wrongCount > totalQuestions / 2 ? "Re-read the source material" : "Target specific weak areas",
-      ],
-      focusAreas: [
-        "Topics from incorrectly answered questions",
-        "Key concepts from the source material",
-        score < 70 ? "Fundamental principles and definitions" : "Advanced applications and details",
-      ],
-      // Fallback: empty array — no AI-generated explanations available
-      // The UI should gracefully handle this being empty
-      conceptExplanations: [],
-    };
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
   /**

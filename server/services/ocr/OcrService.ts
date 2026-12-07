@@ -13,6 +13,8 @@
  * student marks as handwritten use OCR_MODELS_HANDWRITTEN when it is set.
  */
 
+import { recordAiCall } from '../../lib/usage.js';
+
 export type OcrProvider = "gemini" | "openrouter" | "mistral";
 
 export interface OcrImage {
@@ -54,7 +56,9 @@ export class OcrError extends Error {
   }
 }
 
-export const DEFAULT_OCR_MODELS = "gemini:gemini-2.5-flash,openrouter:google/gemini-2.5-flash";
+// google/gemini-2.5-flash was withdrawn from OpenRouter (Dec 2026); Flash-Lite is
+// the paid fallback for when Google's free tier is rate-limited.
+export const DEFAULT_OCR_MODELS = "gemini:gemini-2.5-flash,openrouter:google/gemini-2.5-flash-lite";
 
 /** Mistral OCR has no token usage; price per page in USD (check mistral.ai/pricing). */
 const MISTRAL_PRICE_PER_PAGE = Number(process.env.MISTRAL_OCR_PRICE_PER_PAGE ?? 0.004);
@@ -261,12 +265,27 @@ export async function ocrWithModel(spec: string, image: OcrImage, opts: OcrOptio
   const timeoutMs = opts.timeoutMs ?? 90_000;
   const started = Date.now();
 
-  const raw: RawOcr =
-    provider === "gemini"
-      ? await ocrGemini(model, image, prompt, timeoutMs)
-      : provider === "openrouter"
-        ? await ocrOpenRouter(model, image, prompt, timeoutMs)
-        : await ocrMistral(model, image, prompt, timeoutMs);
+  let raw: RawOcr;
+  try {
+    raw =
+      provider === "gemini"
+        ? await ocrGemini(model, image, prompt, timeoutMs)
+        : provider === "openrouter"
+          ? await ocrOpenRouter(model, image, prompt, timeoutMs)
+          : await ocrMistral(model, image, prompt, timeoutMs);
+  } catch (err) {
+    recordAiCall({ provider, model, latencyMs: Date.now() - started, ok: false, error: err instanceof Error ? err.message : String(err) });
+    throw err;
+  }
+  recordAiCall({
+    provider,
+    model,
+    inputTokens: raw.inputTokens,
+    outputTokens: raw.outputTokens,
+    reportedCostUsd: raw.costUsd,
+    latencyMs: Date.now() - started,
+    ok: true,
+  });
 
   const cleaned = cleanOcrText(raw.text);
   return {

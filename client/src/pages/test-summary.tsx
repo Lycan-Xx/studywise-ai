@@ -1,8 +1,44 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useLocation } from 'wouter';
 import { Button } from '../components/ui/button';
-import { ArrowLeft, RotateCcw, Sparkles, CheckCircle2, XCircle } from 'lucide-react';
+import {
+  ArrowLeft,
+  RotateCcw,
+  Sparkles,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  TrendingUp,
+  TrendingDown,
+  Flag,
+  Clock,
+  Lightbulb,
+  Target,
+  BookOpen,
+} from 'lucide-react';
 import { ApiService } from '../services/apiService';
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface Analysis {
+  version: 2;
+  source: 'ai' | 'basic';
+  headline: string;
+  summary: string;
+  patterns: Array<{ title: string; detail: string }>;
+  strengths: string[];
+  mistakes: Array<{ question: number; questionId: string; concept: string; whyWrong: string; explanation: string; example?: string }>;
+  nextSteps: Array<{ action: string; why: string }>;
+  facts: {
+    score: number;
+    total: number;
+    correct: number;
+    unanswered: number[];
+    timing: { available: boolean; medianSeconds: number | null; quickWrong: number[]; slowWrong: number[] };
+    flagged: { questions: number[]; wrong: number[] };
+    history: { previousScores: number[]; change: number | null };
+  };
+}
 
 interface TestResult {
   id: string;
@@ -13,6 +49,8 @@ interface TestResult {
   score_percentage: number;
   total_time_seconds: number;
   insights_requested: boolean;
+  insights_status?: 'pending' | 'ready' | 'failed' | null;
+  insights?: Analysis | null;
   insights_text?: string;
   weak_areas?: string[];
   strong_areas?: string[];
@@ -26,18 +64,29 @@ interface Question {
   options?: string[];
   correct_answer: string;
   explanation?: string;
+  source_text?: string;
 }
 
 interface UserAnswer {
   question_id: string;
   user_answer: string;
   is_correct: boolean;
+  time_spent_seconds?: number | null;
+  flagged?: boolean;
 }
+
+/** How often, and how long, to wait for the analysis that starts on submit */
+const POLL_MS = 2500;
+const POLL_LIMIT = 36; // ≈ 90 s
+
+const formatTime = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function TestSummary() {
   const { testId } = useParams<{ testId: string }>();
   const [, setLocation] = useLocation();
-  
+
   const [result, setResult] = useState<TestResult | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [userAnswers, setUserAnswers] = useState<UserAnswer[]>([]);
@@ -45,44 +94,67 @@ export default function TestSummary() {
   const [courseStats, setCourseStats] = useState<any>(null);
   const [testInfo, setTestInfo] = useState<{ course_id: string | null; module_id: string | null; is_exam: boolean } | null>(null);
   const [requestingInsights, setRequestingInsights] = useState(false);
+  const [analysisSlow, setAnalysisSlow] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     loadTestSummary();
   }, [testId]);
 
+  // The result and its questions are needed to render; load everything in parallel
   const loadTestSummary = async () => {
-    try {
-      setLoading(true);
-      // Load test result
-      const resultData = await ApiService.getTestResult(testId!);
-      setResult(resultData);
-
-      // Load questions and answers
-      const questionsData = await ApiService.getTestQuestions(testId!);
-      setQuestions(questionsData);
-
-      const answersData = await ApiService.getTestAnswers(testId!);
-      setUserAnswers(answersData);
-
-      // Load module and course stats
-      const statsData = await ApiService.getTestStats(testId!);
-      setModuleStats(statsData.module);
-      setCourseStats(statsData.course);
-      setTestInfo(statsData.test ?? null);
-
-      setLoading(false);
-    } catch (error) {
-      console.error('Failed to load test summary:', error);
-      setLoading(false);
+    setLoading(true);
+    const [resultData, questionsData, answersData, statsData] = await Promise.allSettled([
+      ApiService.getTestResult(testId!),
+      ApiService.getTestQuestions(testId!),
+      ApiService.getTestAnswers(testId!),
+      ApiService.getTestStats(testId!),
+    ]);
+    if (resultData.status === 'fulfilled') setResult(resultData.value);
+    else console.error('Failed to load test result:', resultData.reason);
+    if (questionsData.status === 'fulfilled') setQuestions(questionsData.value);
+    if (answersData.status === 'fulfilled') setUserAnswers(answersData.value);
+    if (statsData.status === 'fulfilled') {
+      setModuleStats(statsData.value.module);
+      setCourseStats(statsData.value.course);
+      setTestInfo(statsData.value.test ?? null);
     }
+    setLoading(false);
   };
+
+  // The analysis starts on the server right after submitting: wait for it
+  const polls = useRef(0);
+  const analysisPending = result?.insights_status === 'pending';
+  useEffect(() => {
+    if (!analysisPending) return;
+    polls.current = 0;
+    setAnalysisSlow(false);
+    const timer = setInterval(async () => {
+      polls.current++;
+      if (polls.current > POLL_LIMIT) {
+        clearInterval(timer);
+        setAnalysisSlow(true);
+        return;
+      }
+      try {
+        const fresh: TestResult = await ApiService.getTestResult(testId!);
+        if (fresh.insights_status !== 'pending') {
+          clearInterval(timer);
+          setResult(fresh);
+        }
+      } catch {
+        // keep waiting; a dropped request is not a failure
+      }
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [analysisPending, testId]);
 
   const handleRequestInsights = async () => {
     setRequestingInsights(true);
+    setAnalysisSlow(false);
     try {
       const data = await ApiService.requestAIAnalysis(testId!);
-      setResult(prev => prev ? { ...prev, ...data } : null);
+      setResult((prev) => (prev ? { ...prev, ...data } : null));
     } catch (error) {
       console.error('Failed to request insights:', error);
     }
@@ -114,7 +186,10 @@ export default function TestSummary() {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <p className="text-studywise-gray-600">Loading results...</p>
+        <div className="flex items-center gap-2 text-studywise-gray-600">
+          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+          Loading your results…
+        </div>
       </div>
     );
   }
@@ -127,22 +202,20 @@ export default function TestSummary() {
     );
   }
 
+  const analysis = result.insights?.version === 2 ? result.insights : null;
+  const answerFor = (id: string) => userAnswers.find((a) => a.question_id === id);
+
   return (
     <div className="min-h-screen bg-studywise-gray-50 py-8">
       <div className="max-w-4xl mx-auto px-4">
         {/* Header */}
-        <div className="bg-white rounded-lg shadow-sm p-8 mb-6">
-          <h1 className="text-3xl font-bold text-studywise-gray-900 mb-6">
-            Test Complete!
-          </h1>
+        <div className="bg-white rounded-lg shadow-sm p-6 sm:p-8 mb-6">
+          <h1 className="text-3xl font-bold text-studywise-gray-900 mb-6">Test complete</h1>
 
-          {/* Score Display */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 mb-6">
             <div className="text-center p-4 bg-primary/5 rounded-lg">
-              <p className="text-sm text-studywise-gray-600 mb-1">Your Score</p>
-              <p className="text-4xl font-bold text-primary">
-                {Math.round(result.score_percentage)}%
-              </p>
+              <p className="text-sm text-studywise-gray-600 mb-1">Your score</p>
+              <p className="text-4xl font-bold text-primary">{Math.round(result.score_percentage)}%</p>
               <p className="text-sm text-studywise-gray-600 mt-1">
                 {result.correct_answers}/{result.total_questions} correct
               </p>
@@ -150,152 +223,118 @@ export default function TestSummary() {
 
             {moduleStats && (
               <div className="text-center p-4 bg-studywise-gray-50 rounded-lg">
-                <p className="text-sm text-studywise-gray-600 mb-1">Module Average</p>
-                <p className="text-3xl font-bold text-studywise-gray-900">
-                  {Math.round(Number(moduleStats.average_score))}%
-                </p>
-                <p className="text-sm text-studywise-gray-600 mt-1">
-                  {moduleStats.total_attempts} attempts
-                </p>
+                <p className="text-sm text-studywise-gray-600 mb-1">Module average</p>
+                <p className="text-3xl font-bold text-studywise-gray-900">{Math.round(Number(moduleStats.average_score))}%</p>
+                <p className="text-sm text-studywise-gray-600 mt-1">{moduleStats.total_attempts} attempts</p>
               </div>
             )}
 
             <div className="text-center p-4 bg-studywise-gray-50 rounded-lg">
-              <p className="text-sm text-studywise-gray-600 mb-1">Time Spent</p>
-              <p className="text-3xl font-bold text-studywise-gray-900">
-                {Math.floor(result.total_time_seconds / 60)}:{String(result.total_time_seconds % 60).padStart(2, '0')}
-              </p>
-              <p className="text-sm text-studywise-gray-600 mt-1">
-                mm:ss
-              </p>
+              <p className="text-sm text-studywise-gray-600 mb-1">Time spent</p>
+              <p className="text-3xl font-bold text-studywise-gray-900">{formatTime(result.total_time_seconds)}</p>
+              <p className="text-sm text-studywise-gray-600 mt-1">mm:ss</p>
             </div>
 
             {courseStats && (
               <div className="text-center p-4 bg-studywise-gray-50 rounded-lg">
-                <p className="text-sm text-studywise-gray-600 mb-1">Course Average</p>
-                <p className="text-3xl font-bold text-studywise-gray-900">
-                  {Math.round(Number(courseStats.overall_average_score))}%
-                </p>
-                <p className="text-sm text-studywise-gray-600 mt-1">
-                  All modules
-                </p>
+                <p className="text-sm text-studywise-gray-600 mb-1">Course average</p>
+                <p className="text-3xl font-bold text-studywise-gray-900">{Math.round(Number(courseStats.overall_average_score))}%</p>
+                <p className="text-sm text-studywise-gray-600 mt-1">All modules</p>
               </div>
             )}
           </div>
 
-          {/* Action Buttons */}
           <div className="flex flex-wrap gap-3">
             <Button onClick={handleBackToCourse} variant="outline" className="gap-2">
               <ArrowLeft className="w-4 h-4" />
-              Back to Course
+              Back to course
             </Button>
             <Button onClick={handleRetakeTest} disabled={!courseId} variant="outline" className="gap-2">
               <RotateCcw className="w-4 h-4" />
-              Retake This Test
+              Retake this test
             </Button>
-            {!result.insights_requested && (
-              <Button
-                onClick={handleRequestInsights}
-                disabled={requestingInsights}
-                className="gap-2"
-              >
-                <Sparkles className="w-4 h-4" />
-                {requestingInsights ? 'Generating...' : 'Request AI Analysis'}
-              </Button>
-            )}
           </div>
         </div>
 
-        {/* AI Insights */}
-        {result.insights_requested && result.insights_text && (
-          <div className="bg-white rounded-lg shadow-sm p-6 mb-6">
-            <h2 className="text-xl font-semibold text-studywise-gray-900 mb-4 flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-primary" />
-              AI Analysis
-            </h2>
-
-            <div className="prose prose-studywise max-w-none">
-              <p className="text-studywise-gray-700 mb-4">{result.insights_text}</p>
-
-              {result.weak_areas && result.weak_areas.length > 0 && (
-                <div className="mb-4">
-                  <h3 className="text-sm font-semibold text-studywise-gray-900 mb-2">
-                    Areas to Focus On:
-                  </h3>
-                  <ul className="list-disc list-inside space-y-1">
-                    {Array.isArray(result.weak_areas) && result.weak_areas.map((area, index) => (
-                      <li key={index} className="text-studywise-gray-700">{area}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {result.strong_areas && result.strong_areas.length > 0 && (
-                <div className="mb-4">
-                  <h3 className="text-sm font-semibold text-studywise-gray-900 mb-2">
-                    Your Strengths:
-                  </h3>
-                  <ul className="list-disc list-inside space-y-1">
-                    {Array.isArray(result.strong_areas) && result.strong_areas.map((area, index) => (
-                      <li key={index} className="text-studywise-gray-700">{area}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {result.recommendations && (
-                <div>
-                  <h3 className="text-sm font-semibold text-studywise-gray-900 mb-2">
-                    Recommendations:
-                  </h3>
-                  <p className="text-studywise-gray-700">{result.recommendations}</p>
-                </div>
-              )}
+        {/* AI analysis */}
+        {analysis ? (
+          <AnalysisPanel analysis={analysis} />
+        ) : analysisPending && !analysisSlow ? (
+          <div className="bg-white rounded-lg shadow-sm p-6 mb-6" aria-live="polite">
+            <div className="flex items-center gap-3">
+              <Loader2 className="w-5 h-5 animate-spin text-primary" aria-hidden="true" />
+              <div>
+                <p className="font-medium text-studywise-gray-900">Analysing your answers…</p>
+                <p className="text-sm text-studywise-gray-600">
+                  Looking at what you missed, how long each question took and how you did before. Usually under 20 seconds.
+                </p>
+              </div>
             </div>
+          </div>
+        ) : result.insights_text && !analysisSlow && result.insights_status !== 'failed' ? (
+          <LegacyAnalysis result={result} />
+        ) : (
+          <div className="bg-white rounded-lg shadow-sm p-6 mb-6 sm:flex sm:items-center sm:justify-between sm:gap-6">
+            <div>
+              <h2 className="font-semibold text-studywise-gray-900 flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-primary" aria-hidden="true" />
+                Personal analysis
+              </h2>
+              <p className="mt-1 text-sm text-studywise-gray-600">
+                {analysisSlow || result.insights_status === 'failed'
+                  ? 'The analysis did not finish. Try again.'
+                  : 'See what your mistakes have in common and exactly what to revisit.'}
+              </p>
+            </div>
+            <Button onClick={handleRequestInsights} disabled={requestingInsights} className="mt-4 gap-2 sm:mt-0">
+              {requestingInsights ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Sparkles className="w-4 h-4" aria-hidden="true" />}
+              {requestingInsights ? 'Analysing…' : 'Analyse my answers'}
+            </Button>
           </div>
         )}
 
-        {/* Questions Review */}
+        {/* Question review */}
         <div className="bg-white rounded-lg shadow-sm p-6">
-          <h2 className="text-xl font-semibold text-studywise-gray-900 mb-6">
-            Question Review
-          </h2>
+          <h2 className="text-xl font-semibold text-studywise-gray-900 mb-6">Question review</h2>
 
           <div className="space-y-6">
             {questions.map((question, index) => {
-              const userAnswer = userAnswers.find(a => a.question_id === question.id);
+              const userAnswer = answerFor(question.id);
               const isCorrect = userAnswer?.is_correct ?? false;
-              
-              // Handle T/F questions with null options — backend stores type as 'true_false'
+              const answered = !!userAnswer?.user_answer?.trim();
+
+              // T/F questions may have no stored options; the backend type is 'true_false'
               const isTrueFalse = question.question_type === 'true-false' || question.question_type === 'true_false';
               const displayOptions = isTrueFalse
-                ? (question.options?.length ? question.options : ['True', 'False'])
-                : (question.options || []);
+                ? question.options?.length
+                  ? question.options
+                  : ['True', 'False']
+                : question.options || [];
 
               return (
                 <div
                   key={question.id}
-                  className={`border-l-4 pl-4 ${isCorrect ? 'border-green-500' : 'border-red-500'}`}
+                  id={`q-${index + 1}`}
+                  className={`scroll-mt-6 border-l-4 pl-4 ${isCorrect ? 'border-green-500' : 'border-red-500'}`}
                 >
                   <div className="flex items-start gap-3 mb-3">
                     {isCorrect ? (
-                      <CheckCircle2 className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
+                      <CheckCircle2 className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" aria-label="Correct" />
                     ) : (
-                      <XCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                      <XCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" aria-label="Wrong" />
                     )}
-                    <div className="flex-1">
-                      <p className="font-medium text-studywise-gray-900 mb-2">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-medium text-studywise-gray-900 mb-1">
                         {index + 1}. {question.question_text}
                       </p>
+                      <QuestionMeta answer={userAnswer} />
 
-                      <div className="space-y-2 mb-3">
+                      <div className="space-y-2 my-3">
                         {displayOptions.map((option, optIndex) => {
                           const normalizedUserAnswer = String(userAnswer?.user_answer ?? '').trim().toLowerCase();
                           const normalizedCorrectAnswer = String(question.correct_answer ?? '').trim().toLowerCase();
                           const normalizedOption = String(option).trim().toLowerCase();
-
                           const isUserAnswer = normalizedUserAnswer !== '' && normalizedUserAnswer === normalizedOption;
-                          // Only highlight correct if correct_answer is actually populated
                           const isCorrectAnswer = normalizedCorrectAnswer !== '' && normalizedCorrectAnswer === normalizedOption;
 
                           return (
@@ -305,10 +344,10 @@ export default function TestSummary() {
                                 isCorrectAnswer && isUserAnswer
                                   ? 'bg-green-50 text-green-900 font-medium ring-1 ring-green-400'
                                   : isCorrectAnswer
-                                  ? 'bg-green-50 text-green-900 font-medium'
-                                  : isUserAnswer
-                                  ? 'bg-red-50 text-red-900'
-                                  : 'bg-studywise-gray-50 text-studywise-gray-700'
+                                    ? 'bg-green-50 text-green-900 font-medium'
+                                    : isUserAnswer
+                                      ? 'bg-red-50 text-red-900'
+                                      : 'bg-studywise-gray-50 text-studywise-gray-700'
                               }`}
                             >
                               {option}
@@ -319,15 +358,22 @@ export default function TestSummary() {
                         })}
                       </div>
 
-                      {/* Show if user did not answer */}
-                      {!userAnswer && (
-                        <p className="text-xs text-studywise-gray-400 italic mb-3">No answer provided</p>
-                      )}
+                      {!answered && <p className="text-xs text-studywise-gray-500 italic mb-3">No answer given</p>}
 
                       {question.explanation && (
                         <div className="bg-blue-50 border border-blue-200 rounded p-3 text-sm text-blue-900">
-                          <p className="font-medium mb-1">Explanation:</p>
+                          <p className="font-medium mb-1">Explanation</p>
                           <p>{question.explanation}</p>
+                        </div>
+                      )}
+
+                      {!isCorrect && question.source_text && (
+                        <div className="mt-3 rounded border border-studywise-gray-200 bg-studywise-gray-50 p-3 text-sm text-studywise-gray-700">
+                          <p className="font-medium mb-1 flex items-center gap-1.5 text-studywise-gray-900">
+                            <BookOpen className="w-4 h-4" aria-hidden="true" />
+                            From your material
+                          </p>
+                          <p className="italic">“{question.source_text}”</p>
                         </div>
                       )}
                     </div>
@@ -338,6 +384,212 @@ export default function TestSummary() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ─── Pieces ───────────────────────────────────────────────────────────────────
+
+function QuestionMeta({ answer }: { answer?: UserAnswer }) {
+  if (!answer) return null;
+  const bits: JSX.Element[] = [];
+  if (answer.flagged) {
+    bits.push(
+      <span key="f" className="inline-flex items-center gap-1">
+        <Flag className="w-3 h-3" aria-hidden="true" /> flagged
+      </span>
+    );
+  }
+  if (typeof answer.time_spent_seconds === 'number' && answer.time_spent_seconds > 0) {
+    bits.push(
+      <span key="t" className="inline-flex items-center gap-1">
+        <Clock className="w-3 h-3" aria-hidden="true" /> {formatTime(answer.time_spent_seconds)}
+      </span>
+    );
+  }
+  return bits.length ? <p className="flex gap-3 text-xs text-studywise-gray-500">{bits}</p> : null;
+}
+
+const qLink = (n: number) => (
+  <a key={n} href={`#q-${n}`} className="font-medium text-primary underline underline-offset-2 hover:text-primary/80">
+    Q{n}
+  </a>
+);
+
+/** Turn "Q3" mentions in AI text into links to the question below */
+function withQuestionLinks(text: string) {
+  return text.split(/(\bQ\d{1,2}\b)/g).map((part, i) => (/^Q\d{1,2}$/.test(part) ? <span key={i}>{qLink(Number(part.slice(1)))}</span> : part));
+}
+
+function AnalysisPanel({ analysis }: { analysis: Analysis }) {
+  const { facts } = analysis;
+  const change = facts.history.change;
+
+  const chips: Array<{ icon: JSX.Element; text: string; tone: string }> = [];
+  if (change !== null) {
+    chips.push({
+      icon: change >= 0 ? <TrendingUp className="w-4 h-4" aria-hidden="true" /> : <TrendingDown className="w-4 h-4" aria-hidden="true" />,
+      text: change === 0 ? 'Same as last attempt' : `${change > 0 ? '+' : ''}${change} points since last attempt`,
+      tone: change > 0 ? 'bg-green-50 text-green-800' : change < 0 ? 'bg-red-50 text-red-800' : 'bg-studywise-gray-100 text-studywise-gray-700',
+    });
+  }
+  if (facts.flagged.questions.length) {
+    const right = facts.flagged.questions.length - facts.flagged.wrong.length;
+    chips.push({
+      icon: <Flag className="w-4 h-4" aria-hidden="true" />,
+      text: `${right} of ${facts.flagged.questions.length} flagged questions right`,
+      tone: 'bg-amber-50 text-amber-800',
+    });
+  }
+  if (facts.timing.available && facts.timing.medianSeconds) {
+    chips.push({
+      icon: <Clock className="w-4 h-4" aria-hidden="true" />,
+      text: `About ${facts.timing.medianSeconds}s per question`,
+      tone: 'bg-studywise-gray-100 text-studywise-gray-700',
+    });
+  }
+
+  return (
+    <div className="bg-white rounded-lg shadow-sm p-6 mb-6 space-y-6">
+      <div>
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-primary flex items-center gap-2 mb-2">
+          <Sparkles className="w-4 h-4" aria-hidden="true" />
+          Your analysis
+        </h2>
+        <p className="text-xl font-semibold text-studywise-gray-900 leading-snug">{withQuestionLinks(analysis.headline)}</p>
+        {analysis.summary && <p className="mt-2 text-studywise-gray-700 leading-relaxed">{withQuestionLinks(analysis.summary)}</p>}
+        {chips.length > 0 && (
+          <div className="mt-4 flex flex-wrap gap-2">
+            {chips.map((c, i) => (
+              <span key={i} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm ${c.tone}`}>
+                {c.icon}
+                {c.text}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {analysis.patterns.length > 0 && (
+        <section>
+          <h3 className="font-semibold text-studywise-gray-900 mb-2">Patterns in your answers</h3>
+          <ul className="space-y-2">
+            {analysis.patterns.map((p, i) => (
+              <li key={i} className="rounded-md bg-amber-50/60 border border-amber-100 p-3 text-sm">
+                <p className="font-medium text-studywise-gray-900">{p.title}</p>
+                <p className="text-studywise-gray-700 mt-0.5">{withQuestionLinks(p.detail)}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {analysis.mistakes.length > 0 && (
+        <section>
+          <h3 className="font-semibold text-studywise-gray-900 mb-2">What you missed and why</h3>
+          <div className="space-y-3">
+            {analysis.mistakes.map((m) => (
+              <div key={m.question} className="rounded-md border border-studywise-gray-200 p-4 text-sm">
+                <p className="font-medium text-studywise-gray-900">
+                  {qLink(m.question)} · {m.concept}
+                </p>
+                {m.whyWrong && <p className="mt-1.5 text-studywise-gray-700">{m.whyWrong}</p>}
+                {m.explanation && (
+                  <p className="mt-2 text-studywise-gray-800">
+                    <span className="font-medium">The idea: </span>
+                    {m.explanation}
+                  </p>
+                )}
+                {m.example && (
+                  <p className="mt-2 flex gap-2 text-studywise-gray-700">
+                    <Lightbulb className="w-4 h-4 mt-0.5 flex-shrink-0 text-amber-500" aria-hidden="true" />
+                    <span>{m.example}</span>
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {analysis.strengths.length > 0 && (
+        <section>
+          <h3 className="font-semibold text-studywise-gray-900 mb-2">What you know well</h3>
+          <ul className="space-y-1.5 text-sm text-studywise-gray-700">
+            {analysis.strengths.map((s, i) => (
+              <li key={i} className="flex gap-2">
+                <CheckCircle2 className="w-4 h-4 mt-0.5 flex-shrink-0 text-green-600" aria-hidden="true" />
+                <span>{withQuestionLinks(s)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {analysis.nextSteps.length > 0 && (
+        <section>
+          <h3 className="font-semibold text-studywise-gray-900 mb-2">What to do next</h3>
+          <ol className="space-y-2 text-sm">
+            {analysis.nextSteps.map((s, i) => (
+              <li key={i} className="flex gap-3">
+                <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+                  {i + 1}
+                </span>
+                <div>
+                  <p className="font-medium text-studywise-gray-900">{withQuestionLinks(s.action)}</p>
+                  <p className="text-studywise-gray-600">{withQuestionLinks(s.why)}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {analysis.source === 'basic' && (
+        <p className="flex items-center gap-1.5 text-xs text-studywise-gray-500">
+          <Target className="w-3.5 h-3.5" aria-hidden="true" />
+          AI was unavailable, so this is a basic analysis of your answers.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Analyses generated before the personalised version */
+function LegacyAnalysis({ result }: { result: TestResult }) {
+  return (
+    <div className="bg-white rounded-lg shadow-sm p-6 mb-6">
+      <h2 className="text-xl font-semibold text-studywise-gray-900 mb-4 flex items-center gap-2">
+        <Sparkles className="w-5 h-5 text-primary" />
+        AI analysis
+      </h2>
+      <p className="text-studywise-gray-700 mb-4">{result.insights_text}</p>
+      {Array.isArray(result.weak_areas) && result.weak_areas.length > 0 && (
+        <div className="mb-4">
+          <h3 className="text-sm font-semibold text-studywise-gray-900 mb-2">Areas to focus on</h3>
+          <ul className="list-disc list-inside space-y-1 text-studywise-gray-700">
+            {result.weak_areas.map((area, i) => (
+              <li key={i}>{area}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {Array.isArray(result.strong_areas) && result.strong_areas.length > 0 && (
+        <div className="mb-4">
+          <h3 className="text-sm font-semibold text-studywise-gray-900 mb-2">Your strengths</h3>
+          <ul className="list-disc list-inside space-y-1 text-studywise-gray-700">
+            {result.strong_areas.map((area, i) => (
+              <li key={i}>{area}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {result.recommendations && (
+        <div>
+          <h3 className="text-sm font-semibold text-studywise-gray-900 mb-2">Recommendations</h3>
+          <p className="text-studywise-gray-700 whitespace-pre-line">{result.recommendations}</p>
+        </div>
+      )}
     </div>
   );
 }

@@ -12,6 +12,11 @@ export interface Module {
   estimated_read_time?: number;
   created_at: string;
   updated_at: string;
+  /** Clean Markdown for reading (AI-formatted, or tidied while that is pending) */
+  display_content?: string;
+  formatted_content?: string | null;
+  key_points?: string[] | null;
+  format_status?: 'pending' | 'done' | 'failed' | null;
 }
 
 export interface Course {
@@ -67,6 +72,8 @@ interface CourseState {
   generateCourse: (file: File, context?: string, options?: GenerateOptions) => Promise<Course>;
   clearGenerationNotice: () => void;
   loadCourse: (courseId: string) => Promise<void>;
+  /** Re-fetch modules without a loading state (formatted text arriving) */
+  refreshModules: (courseId: string) => Promise<void>;
   retryCourse: (courseId: string) => Promise<Course>;
   selectModule: (moduleId: string) => void;
   
@@ -147,13 +154,11 @@ export const useCourseStore = create<CourseState>()(
         set({ isLoadingCourse: true });
         
         try {
-          // Load course and modules via ApiService
-          const course = await ApiService.fetchCourse(courseId);
-          // Wait, ApiService.fetchCourse needs to return modules or we fetch them separately?
-          // Let's check how ApiService is implemented, actually ApiService.fetchCourse doesn't fetch modules.
-          
-          // ApiService doesn't have a specific getCourseModules, so we'll add a fetch call via ApiService.get
-          const modulesResponse = await ApiService.get(`/api/courses/${courseId}/modules`);
+          // Course and modules in parallel
+          const [course, modulesResponse] = await Promise.all([
+            ApiService.fetchCourse(courseId),
+            ApiService.get(`/api/courses/${courseId}/modules`),
+          ]);
           if (!modulesResponse.ok) throw new Error('Failed to load modules');
           const modules: Module[] = await modulesResponse.json();
           
@@ -167,6 +172,14 @@ export const useCourseStore = create<CourseState>()(
           set({ isLoadingCourse: false });
           throw error;
         }
+      },
+
+      refreshModules: async (courseId: string) => {
+        // Silent: picks up formatted text while the course is open
+        const response = await ApiService.get(`/api/courses/${courseId}/modules`);
+        if (!response.ok) return;
+        const modules: Module[] = await response.json();
+        if (get().currentCourse?.id === courseId) set({ modules });
       },
 
       retryCourse: async (courseId: string) => {

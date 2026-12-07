@@ -6,6 +6,7 @@ import cors from 'cors';
 import router from './routes';
 import { createLogger } from './lib/logger.js';
 import { requestLogger } from './lib/requestLog.js';
+import { startPriceRefresh } from './lib/pricing.js';
 import {
   printBanner,
   runAndPrintChecks,
@@ -80,6 +81,7 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   printBanner(PORT);
+  startPriceRefresh(); // list prices for the usage log
   void runAndPrintChecks().then(() => {
     if (interactiveEnabled()) startKeyboard(server);
   });

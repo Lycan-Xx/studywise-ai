@@ -20,7 +20,7 @@ const DEFAULT_MODELS = [
   "gemini:gemini-2.5-flash-lite",
   "gemini:gemini-2.5-flash",
   "openrouter:google/gemini-2.5-flash-lite",
-  "openrouter:google/gemini-2.5-flash",
+  "openrouter:deepseek/deepseek-v4.1-flash",
   "openrouter:qwen/qwen2.5-vl-72b-instruct",
   "mistral:mistral-ocr-latest",
 ];
