@@ -3,6 +3,18 @@ import { supabase } from '@/lib/supabase';
 const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || '';
 
 export class ApiService {
+  /** Throw an Error carrying the server's `message` field when present. */
+  private static async throwResponseError(response: Response, fallback: string): Promise<never> {
+    let message = fallback;
+    try {
+      const body = await response.json();
+      if (body && typeof body.message === 'string' && body.message) message = body.message;
+    } catch {
+      // Non-JSON body — keep the fallback message
+    }
+    throw new Error(message);
+  }
+
   private static getFullUrl(endpoint: string): string {
     // If endpoint starts with http, it's already a full URL
     if (endpoint.startsWith('http')) {
@@ -156,7 +168,7 @@ export class ApiService {
       `/api/courses/${courseId}/modules/${moduleId}/test/generate`,
       data
     );
-    if (!response.ok) throw new Error('Failed to generate module test');
+    if (!response.ok) await this.throwResponseError(response, 'Failed to generate module test');
     return response.json();
   }
 
@@ -165,7 +177,7 @@ export class ApiService {
    */
   static async generateCourseExam(courseId: string): Promise<any> {
     const response = await this.post(`/api/courses/${courseId}/exam/generate`, {});
-    if (!response.ok) throw new Error('Failed to generate course exam');
+    if (!response.ok) await this.throwResponseError(response, 'Failed to generate course exam');
     return response.json();
   }
 

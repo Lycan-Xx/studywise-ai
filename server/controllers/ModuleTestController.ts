@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { supabase } from '../lib/supabase';
-import { aiService } from '../services/AIService';
+import { aiService, AIUnavailableError } from '../services/AIService';
 
 export class ModuleTestController {
   /**
@@ -145,7 +145,7 @@ export class ModuleTestController {
       });
     } catch (error) {
       console.error('Generate module test error:', error);
-      return res.status(500).json({
+      return res.status(error instanceof AIUnavailableError ? 503 : 500).json({
         message: error instanceof Error ? error.message : 'Failed to generate test'
       });
     }
@@ -247,7 +247,9 @@ export class ModuleTestController {
       });
 
       if (allQuestions.length === 0) {
-        throw new Error('All module question generations failed — cannot build exam');
+        throw new AIUnavailableError(
+          'The AI service is temporarily unavailable, so the exam could not be generated. Please try again in a minute.'
+        );
       }
 
       // Shuffle for variety then cap to EXAM_TOTAL
@@ -326,7 +328,7 @@ export class ModuleTestController {
       });
     } catch (error) {
       console.error('Generate course exam error:', error);
-      return res.status(500).json({
+      return res.status(error instanceof AIUnavailableError ? 503 : 500).json({
         message: error instanceof Error ? error.message : 'Failed to generate exam'
       });
     }

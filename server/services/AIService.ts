@@ -4,6 +4,11 @@ import "../config.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { createHash } from "crypto";
 import { nanoid } from "nanoid";
+import {
+  splitIntoSections,
+  type HeadingHint,
+  type HeadingDetectionMethod,
+} from "./moduleSplitter.js";
 
 interface GenerateQuestionsOptions {
   content: string;
@@ -84,13 +89,36 @@ interface AIProvider {
 //
 // PAID (your account — lowest cost per token):
 //  DeepSeek via OpenRouter (openrouter.ai — billed to your credits)
-//    deepseek/deepseek-v4.1-flash  1.05M context  $0.0441/M in  $0.675/M out  PRIORITY ✅
+//    deepseek/deepseek-v4-flash  1M context  ~$0.05/M in  ~$0.09-0.14/M out  PRIORITY ✅
+//    (prices vary by snapshot/provider — requests ask OpenRouter for the cheapest provider)
 //    NOTE: no :free suffix on paid entries — :free forces the capped free tier.
 //  DeepSeek direct (api.deepseek.com — OpenAI-compatible)
 //    deepseek-v4-flash     1 M context  $0.14/M in  $0.28/M out  YOUR KEY ✅
 //    NOTE: legacy aliases deepseek-chat / deepseek-reasoner deprecated 2026-07-24.
 //           Update to deepseek-v4-flash before then.
 // ──────────────────────────────────────────────────────────────────────────
+
+/** Thrown when no provider could produce a usable response. Message is safe to show users. */
+export class AIUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AIUnavailableError";
+  }
+}
+
+// Upper bound on generated tokens per request. Must fit the largest valid
+// response (e.g. 20 questions with explanations + source quotes).
+const MAX_OUTPUT_TOKENS = 8192;
+
+// Extra request fields for paid OpenRouter models. Every prompt in this service
+// asks for a single JSON object, so JSON mode is safe to force on.
+const PAID_OPENROUTER_OPTIONS = {
+  response_format: { type: "json_object" },
+  // Hidden reasoning tokens are billed as output and add nothing to this task.
+  reasoning: { enabled: false },
+  // The same model is listed by many providers at very different prices.
+  provider: { sort: "price" },
+};
 
 class MultiProviderAIService {
   private providers: Map<string, AIProvider> = new Map();
@@ -114,7 +142,7 @@ class MultiProviderAIService {
 
       // Gemini 2.5 Flash — 1M context, 1,500 RPD free.
       // Role: dedicated IMAGE OCR provider (see extractTextFromImage) + text fallback.
-      // Text priority is intentionally 2 — DeepSeek V4.1 Flash (OpenRouter paid) is priority 1.
+      // Text priority is intentionally 2 — DeepSeek V4 Flash (OpenRouter paid) is priority 1.
       this.providers.set("gemini-2.5-flash", {
         name: "Gemini 2.5 Flash (Google AI Studio)",
         available: true,
@@ -229,7 +257,7 @@ class MultiProviderAIService {
         lastReset: Date.now(),
         maxRequests: 60,
         resetInterval: 60 * 1000,
-        priority: 2,                // text fallback behind OpenRouter DeepSeek V4.1 (priority 1)
+        priority: 2,                // text fallback behind OpenRouter DeepSeek V4 Flash (priority 1)
         costPerToken: 0.00014,   // ≈ $0.14/M input tokens (see directory note for full pricing)
         maxTokens: 1_000_000,
       });
@@ -244,21 +272,22 @@ class MultiProviderAIService {
     // NOTE (security): server-side key only — VITE_* vars leak into the client bundle.
     const openrouterKey = process.env.OPENROUTER_API_KEY;
     if (openrouterKey && openrouterKey !== "your_openrouter_api_key") {
-      // ── PRIORITY TEXT PROVIDER: DeepSeek V4.1 Flash (OpenRouter paid) ──
-      // $0.0441/M input, $0.675/M output, 1.05M context (checked Oct 2026).
-      // Cheapest current-gen model on OpenRouter that reliably holds strict JSON
-      // schemas for course + test generation and grading. First choice for all
-      // text generation; Gemini stays as fallback + dedicated OCR path.
-      this.providers.set("or-deepseek-v41-flash", {
-        name: "DeepSeek V4.1 Flash (OpenRouter Paid)",
+      // ── PRIORITY TEXT PROVIDER: DeepSeek V4 Flash (OpenRouter paid) ──
+      // ~$0.05/M input, ~$0.09-0.14/M output, 1M context (checked Dec 2026).
+      // Writing questions from supplied text doesn't need a frontier model; V4 Flash
+      // holds strict JSON well and costs well under $0.001 per 10-question test.
+      // V4.1 Flash was dropped: it targets coding/agent work and lists up to ~10x
+      // the output price on some snapshots.
+      this.providers.set("or-deepseek-v4-flash", {
+        name: "DeepSeek V4 Flash (OpenRouter Paid)",
         available: true,
         requestCount: 0,
         lastReset: Date.now(),
         maxRequests: 60,        // paid tier is credit-limited, not RPD-capped
         resetInterval: 60 * 1000,
         priority: 1,            // first choice for all text generation
-        costPerToken: 0.675 / 1_000_000, // $/token, output-weighted (generation is output-heavy)
-        maxTokens: 1_048_576,   // 1.05M context — full docs in a single call
+        costPerToken: 0.14 / 1_000_000, // $/token, output-weighted (generation is output-heavy)
+        maxTokens: 1_000_000,   // 1M context — full docs in a single call
       });
 
       // Llama 4 Scout — 10M context, ideal for very long documents (15-20 pages = ~30K-50K tokens)
@@ -326,46 +355,16 @@ class MultiProviderAIService {
         maxTokens: 128_000,
       });
 
-      console.log("✅ OpenRouter initialized: DeepSeek V4.1 Flash (paid, priority) + 5 free models (Llama 4 Scout 10M + DeepSeek R1 + Qwen3 235B + GPT-OSS 120B + Llama 3.3 70B)");
+      console.log("✅ OpenRouter initialized: DeepSeek V4 Flash (paid, priority) + 5 free models (Llama 4 Scout 10M + DeepSeek R1 + Qwen3 235B + GPT-OSS 120B + Llama 3.3 70B)");
     } else {
       console.log("ℹ️ OPENROUTER_API_KEY not set — OpenRouter free models disabled");
     }
 
-    // ── 6. Anthropic Claude (your paid key — premium frontier model) ─────────
-    // NOTE (security): server-side key only — VITE_* vars leak into the client bundle.
-    const anthropicKey = process.env.ANTHROPIC_API_KEY;
-    if (anthropicKey && anthropicKey !== "your_anthropic_api_key") {
-      this.providers.set("claude-3-opus", {
-        name: "Claude 3 Opus (Anthropic Paid)",
-        available: true,
-        requestCount: 0,
-        lastReset: Date.now(),
-        maxRequests: 50,      // Anthropic default RPM
-        resetInterval: 60 * 1000,
-        priority: 1,          // High priority paid model
-        costPerToken: 0.015 / 1000, // $15 / 1M tokens ($0.015/1K tokens)
-        maxTokens: 200_000,   // Claude 3 Opus context window
-      });
-      console.log("✅ Claude 3 Opus initialized (200K context, paid key)");
-    } else {
-      console.log("ℹ️ ANTHROPIC_API_KEY not set — Anthropic Claude disabled");
+    const activeRealProviders = this.providers.size;
+    console.log(`🤖 Multi-provider AI service ready — ${activeRealProviders} provider(s)`);
+    if (activeRealProviders === 0) {
+      console.error("❌ No AI provider keys configured — question generation will fail. Set OPENROUTER_API_KEY.");
     }
-
-    // ── 7. Mock AI fallback (always available, zero quality — last resort) ───
-    this.providers.set("mock-ai", {
-      name: "Mock AI (Fallback — no real AI)",
-      available: true,
-      requestCount: 0,
-      lastReset: Date.now(),
-      maxRequests: 100,
-      resetInterval: 60 * 1000,
-      priority: 99,
-      costPerToken: 0,
-      maxTokens: 10_000,
-    });
-
-    const activeRealProviders = this.providers.size - 1; // subtract mock-ai
-    console.log(`🤖 Multi-provider AI service ready — ${activeRealProviders} real providers + 1 mock fallback`);
 
     // Warn loudly at startup if critical keys are clearly wrong — saves a lot of debugging
     const orKey = process.env.OPENROUTER_API_KEY || "";
@@ -380,7 +379,13 @@ class MultiProviderAIService {
       console.warn(`⚠️  Only ${activeRealProviders} real provider(s) active — system is fragile. Add more API keys.`);
     }
 
-    setTimeout(() => this.healthCheck(), 1500);
+    // Off by default: on Render's free tier the server cold-starts often, and
+    // pinging every provider each time spends paid credits and free daily quota.
+    // Any failure also put the provider on cooldown. Set AI_HEALTHCHECK_ON_START=true
+    // to run it while debugging provider keys.
+    if (process.env.AI_HEALTHCHECK_ON_START === "true") {
+      setTimeout(() => this.healthCheck(), 1500);
+    }
   }
 
   private resetProviderLimits() {
@@ -391,38 +396,6 @@ class MultiProviderAIService {
         provider.lastReset = now;
       }
     }
-  }
-
-  private getAvailableProvider(options?: GenerateQuestionsOptions): string | null {
-    const contentLength = options?.content?.length || 0;
-
-    const available = Array.from(this.providers.entries())
-      .filter(([, p]) => {
-        const now = Date.now();
-        if (p.cooldownUntil && now > p.cooldownUntil) {
-          p.available = true;
-          p.cooldownUntil = undefined;
-          p.requestCount = 0;
-          console.log(`✅ Provider ${p.name} cooldown expired — back online`);
-        }
-        if (!p.available || p.requestCount >= p.maxRequests) return false;
-        // Skip if content is too large for this provider
-        // Rule of thumb: 1 token ≈ 4 chars; apply 50% safety buffer
-        if (p.maxTokens && contentLength > p.maxTokens * 4 * 0.5) return false;
-        return true;
-      })
-      .sort(([, a], [, b]) => {
-        if (a.priority !== b.priority) return a.priority - b.priority;
-        return (a.costPerToken || 0) - (b.costPerToken || 0);
-      });
-
-    if (available.length === 0) {
-      console.warn("⚠️ No available providers. Current status:");
-      this.logProviderStatus();
-      return null;
-    }
-
-    return available[0][0];
   }
 
   // ── Request helpers ──────────────────────────────────────────────────────
@@ -450,7 +423,13 @@ class MultiProviderAIService {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.3 },
+            generationConfig: {
+              temperature: 0.3,
+              maxOutputTokens: MAX_OUTPUT_TOKENS,
+              // Thinking tokens count against maxOutputTokens and add latency;
+              // extracting questions from given text doesn't need them.
+              thinkingConfig: { thinkingBudget: 0 },
+            },
           }),
           signal: controller.signal,
         }
@@ -462,7 +441,11 @@ class MultiProviderAIService {
       }
 
       const data = await response.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const candidate = data?.candidates?.[0];
+      if (candidate?.finishReason === "MAX_TOKENS") {
+        throw new Error(`Response truncated: Gemini output exceeded ${MAX_OUTPUT_TOKENS} tokens`);
+      }
+      const text = candidate?.content?.parts?.[0]?.text;
       if (!text) throw new Error("Invalid response format from Gemini API");
 
       clearTimeout(timeoutId);
@@ -543,7 +526,8 @@ class MultiProviderAIService {
     model: string,
     prompt: string,
     extraHeaders: Record<string, string> = {},
-    timeoutMs = 45_000
+    timeoutMs = 45_000,
+    extraBody: Record<string, unknown> = {}
   ): Promise<string> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -559,8 +543,11 @@ class MultiProviderAIService {
         body: JSON.stringify({
           model,
           messages: [{ role: "user", content: prompt }],
-          max_tokens: 2000,
+          // 2,000 truncated 20-question tests and every module-split response.
+          // Providers bill only the tokens actually generated, so a higher cap is free.
+          max_tokens: MAX_OUTPUT_TOKENS,
           temperature: 0.3,
+          ...extraBody,
         }),
         signal: controller.signal,
       });
@@ -572,7 +559,16 @@ class MultiProviderAIService {
 
       const data = await response.json();
       clearTimeout(timeoutId);
-      return data.choices[0].message.content as string;
+
+      const choice = data?.choices?.[0];
+      const content = choice?.message?.content;
+      if (typeof content !== "string" || content.length === 0) {
+        throw new Error("Invalid response format: empty completion");
+      }
+      if (choice.finish_reason === "length") {
+        throw new Error(`Response truncated: output exceeded ${MAX_OUTPUT_TOKENS} tokens`);
+      }
+      return content;
     } catch (error) {
       clearTimeout(timeoutId);
       if (error instanceof Error && error.name === "AbortError") {
@@ -648,7 +644,7 @@ class MultiProviderAIService {
 
     // :free suffix = free-tier routing. Paid entries (no suffix) bill your credits.
     const modelMap: Record<string, string> = {
-      "or-deepseek-v41-flash": "deepseek/deepseek-v4.1-flash", // paid — priority text provider
+      "or-deepseek-v4-flash": "deepseek/deepseek-v4-flash", // paid — priority text provider
       "or-llama-4-scout": "meta-llama/llama-4-scout:free",
       "or-deepseek-r1": "deepseek/deepseek-r1:free",
       "or-qwen3-235b": "qwen/qwen3-235b-a22b:free",
@@ -657,6 +653,7 @@ class MultiProviderAIService {
     };
     const model = modelMap[providerId];
     if (!model) throw new Error(`Unknown OpenRouter provider: ${providerId}`);
+    const isPaid = !model.endsWith(":free");
 
     const siteUrl = process.env.SITE_URL || process.env.VITE_SITE_URL || "http://localhost:3000";
     const appName = process.env.APP_NAME || process.env.VITE_APP_NAME || "StudyWise AI";
@@ -670,89 +667,9 @@ class MultiProviderAIService {
         "HTTP-Referer": siteUrl,
         "X-Title": appName,
       },
-      60_000  // OpenRouter free tier can be slower — 60 s timeout
+      60_000,  // OpenRouter free tier can be slower — 60 s timeout
+      isPaid ? PAID_OPENROUTER_OPTIONS : {}
     );
-  }
-
-  private async makeAnthropicRequest(providerId: string, prompt: string): Promise<string> {
-    const anthropicKey = process.env.ANTHROPIC_API_KEY;
-    if (!anthropicKey) throw new Error("Anthropic API key not configured");
-
-    const modelMap: Record<string, string> = {
-      "claude-3-opus": "claude-3-opus-20240229",
-      "claude-3-5-sonnet": "claude-3-5-sonnet-20241022",
-    };
-    const model = modelMap[providerId] ?? "claude-3-opus-20240229";
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 60_000); // 60s timeout
-
-    try {
-      const response = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": anthropicKey,
-          "anthropic-version": "2023-06-01",
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: "user", content: prompt }],
-          max_tokens: 4000,
-          temperature: 0.3,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        const err = await response.text().catch(() => response.statusText);
-        throw new Error(`Anthropic API error ${response.status}: ${err}`);
-      }
-
-      const data = await response.json();
-      const text = data?.content?.[0]?.text;
-      if (!text) throw new Error("Invalid response format from Anthropic API");
-
-      clearTimeout(timeoutId);
-      return text;
-    } catch (error) {
-      clearTimeout(timeoutId);
-      if (error instanceof Error && error.name === "AbortError") {
-        throw new Error("Request timeout: Anthropic API did not respond within 60s");
-      }
-      throw error;
-    }
-  }
-
-  private async makeMockRequest(_model: string, prompt: string): Promise<string> {
-    console.log("🤖 Using Mock AI fallback — all real providers exhausted or unavailable");
-
-    const questionCountMatch = prompt.match(/Generate exactly (\d+) high-quality/);
-    const questionCount = questionCountMatch ? parseInt(questionCountMatch[1]) : 5;
-    const difficultyMatch = prompt.match(/high-quality (\w+) test questions/);
-    const difficulty = difficultyMatch ? difficultyMatch[1] : "medium";
-
-    const templates = [
-      "What is the main topic discussed in the content?",
-      "Which of the following is mentioned as an important concept?",
-      "According to the content, what would be the result of…?",
-      "The content suggests that…",
-      "Which statement best describes the information provided?",
-    ];
-
-    const questions = Array.from({ length: questionCount }, (_, i) => ({
-      id: `q${i + 1}`,
-      type: "multiple-choice",
-      question: `${templates[i % templates.length]} (Question ${i + 1})`,
-      options: ["Option A", "Option B", "Option C", "Option D"],
-      correctAnswer: "Option A",
-      explanation: "This is a mock response generated as a fallback when AI services are unavailable.",
-      difficulty,
-      points: difficulty === "easy" ? 1 : difficulty === "medium" ? 2 : 3,
-      sourceText: "Generated from your content (mock response)",
-    }));
-
-    return JSON.stringify({ questions }, null, 2);
   }
 
   // ── Provider dispatch ────────────────────────────────────────────────────
@@ -776,10 +693,6 @@ class MultiProviderAIService {
         response = await this.makeDeepSeekRequest(providerId, prompt);
       } else if (providerId.startsWith("or-")) {
         response = await this.makeOpenRouterRequest(providerId, prompt);
-      } else if (providerId.startsWith("claude-")) {
-        response = await this.makeAnthropicRequest(providerId, prompt);
-      } else if (providerId === "mock-ai") {
-        response = await this.makeMockRequest(providerId, prompt);
       } else {
         throw new Error(`Unhandled provider type: ${providerId}`);
       }
@@ -850,14 +763,25 @@ class MultiProviderAIService {
 
       const available = Array.from(this.providers.entries())
         .filter(([, p]) => {
-          const cooldownOk = !p.cooldownUntil || now >= p.cooldownUntil;
-          if (!cooldownOk && p.cooldownUntil && now >= p.cooldownUntil) {
+          // Bring a provider back once its cooldown has expired. Providers disabled
+          // without a cooldown (bad key, unknown model) stay off for the session.
+          if (p.cooldownUntil && now >= p.cooldownUntil) {
             p.available = true;
             p.cooldownUntil = undefined;
+            p.requestCount = 0;
+            console.log(`✅ Provider ${p.name} cooldown expired — back online`);
           }
-          return p.available && p.requestCount < p.maxRequests && cooldownOk;
+          if (!p.available || p.requestCount >= p.maxRequests) return false;
+          // Skip providers whose context window is too small for this prompt
+          // (≈4 chars per token, with a 50% safety buffer).
+          if (p.maxTokens && prompt.length > p.maxTokens * 4 * 0.5) return false;
+          return true;
         })
-        .sort(([, a], [, b]) => a.priority - b.priority);
+        .sort(([, a], [, b]) =>
+          a.priority !== b.priority
+            ? a.priority - b.priority
+            : (a.costPerToken || 0) - (b.costPerToken || 0)
+        );
 
       if (available.length === 0) {
         console.warn("⚠️ No providers available — waiting 2 s…");
@@ -910,9 +834,12 @@ class MultiProviderAIService {
       this.setCachedQuestions(contentHash, result);
       return result;
     } catch (error) {
-      console.error("Critical AI failure — falling back to Mock AI:", error);
-      const response = await this.makeMockRequest("mock-ai", prompt);
-      return this.processGeneratedQuestions(this.parseAIResponse(response), options);
+      // Fail loudly. The old mock fallback saved placeholder "Option A" questions
+      // as if they were a real test.
+      console.error("❌ Question generation failed on all providers:", error);
+      throw new AIUnavailableError(
+        "The AI service is temporarily unavailable, so no questions were generated. Please try again in a minute."
+      );
     }
   }
 
@@ -1042,7 +969,7 @@ Generate ${questionCount} questions now:`;
       }
       if (!q.correctAnswer) {
         // Log a warning but don't abort the whole batch — processGeneratedQuestions
-        // will fall back to options[0] which is better than triggering mock AI
+        // will fall back to options[0] rather than failing the whole batch
         console.warn("⚠️  Question missing correctAnswer — will use options[0] as fallback:", q.question?.substring(0, 60));
       }
     }
@@ -1185,13 +1112,26 @@ Rules for conceptExplanations:
     try {
       const response = await this.executeWithFailover(prompt);
       const jsonMatch = response.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        // Ensure conceptExplanations always exists even if AI omits it
-        if (!parsed.conceptExplanations) parsed.conceptExplanations = [];
-        return parsed;
-      }
-      return this.generateBasicInsights(testResult);
+      if (!jsonMatch) return this.generateBasicInsights(testResult);
+
+      const parsed = JSON.parse(jsonMatch[0]);
+      const basic = this.generateBasicInsights(testResult);
+      const strings = (v: unknown, fallback: string[]): string[] =>
+        Array.isArray(v) && v.length > 0 ? v.map(String) : fallback;
+
+      // Callers .join() and JSON.stringify these fields, so every one must exist
+      // with the right type even when the model omits or mangles some.
+      return {
+        overallPerformance:
+          typeof parsed.overallPerformance === "string" && parsed.overallPerformance
+            ? parsed.overallPerformance
+            : basic.overallPerformance,
+        strengths: strings(parsed.strengths, basic.strengths),
+        weaknesses: strings(parsed.weaknesses, basic.weaknesses),
+        studyRecommendations: strings(parsed.studyRecommendations, basic.studyRecommendations),
+        focusAreas: strings(parsed.focusAreas, basic.focusAreas),
+        conceptExplanations: Array.isArray(parsed.conceptExplanations) ? parsed.conceptExplanations : [],
+      };
     } catch {
       return this.generateBasicInsights(testResult);
     }
@@ -1232,12 +1172,21 @@ Rules for conceptExplanations:
     };
   }
 
+  /**
+   * Split a document into study modules.
+   *
+   * The split itself is deterministic (see moduleSplitter.ts): every character
+   * of the input lands in exactly one module. The AI is only asked to name
+   * sections that have no heading, using a short excerpt of each, so output is
+   * a few hundred tokens regardless of document size. If naming fails the
+   * course is still created, with "Part N" titles.
+   */
   async parseContentIntoModules(options: {
     content: string;
     context?: string;
     courseId: string;
-    detectedHeadings?: Array<{ text: string; level: number; position: number }>;
-    headingDetectionMethod?: 'html' | 'markdown' | 'heuristic' | 'none';
+    detectedHeadings?: HeadingHint[];
+    headingDetectionMethod?: HeadingDetectionMethod;
   }): Promise<Array<{
     course_id: string;
     title: string;
@@ -1246,116 +1195,70 @@ Rules for conceptExplanations:
     word_count: number;
     estimated_read_time: number;
   }>> {
+    const method = options.headingDetectionMethod || "none";
+    const sections = splitIntoSections(options.content, options.detectedHeadings || [], method);
+    if (sections.length === 0) throw new Error("Document has no text content to split");
 
-    // ── FIX A: Raise content cap 8K → 200K chars ───────────────────────────
-    // Every supported provider handles ≥128K tokens; 200K chars ≈ 50K tokens.
-    // The old 8K cap silently dropped ~80% of a typical lecture-note PDF.
-    const MAX_CONTENT = 200_000;
-    const contentForModules = options.content.length > MAX_CONTENT
-      ? options.content.substring(0, MAX_CONTENT) +
-        "\n\n[Content truncated — structure modules to cover what appears above]"
-      : options.content;
+    const untitled = sections
+      .map((s, i) => ({ index: i, content: s.content }))
+      .filter((_, i) => !sections[i].title);
 
-    if (options.content.length > MAX_CONTENT) {
-      console.warn(
-        `⚠️  parseContentIntoModules: content (${options.content.length} chars) exceeds ` +
-        `200K cap — sending first ${MAX_CONTENT} chars ` +
-        `(${Math.round((MAX_CONTENT / options.content.length) * 100)}% of document)`
-      );
-    }
-
-    // ── FIX B: Build a structure hint from client-detected headings ─────────
-    // When the client found real headings (from HTML tags or markdown #), we tell
-    // the AI exactly how many modules to make and what to call them.
-    // This turns "guess the structure" into "confirm the structure I'm giving you"
-    // — a fundamentally more reliable operation.
-    const headings = options.detectedHeadings || [];
-    const method = options.headingDetectionMethod || 'none';
-
-    // Only use headings we're confident about (html > markdown > heuristic)
-    // Require at least 2 headings to be worth using as boundaries
-    const useHeadings = headings.length >= 2 && method !== 'none';
-
-    // Major headings (level 1–2) become module boundaries; level 3 stays as sub-content
-    const majorHeadings = headings.filter(h => h.level <= 2);
-    const moduleCount = useHeadings
-      ? Math.min(Math.max(majorHeadings.length, 3), 8)
-      : null; // null = let the AI decide (3–8)
-
-    const structureHint = useHeadings
-      ? `DOCUMENT STRUCTURE DETECTED (method: ${method}, confidence: ${method === 'html' ? 'high' : method === 'markdown' ? 'high' : 'medium'}):
-The document has ${headings.length} headings. Major section boundaries (use as module titles):
-${majorHeadings.map((h, i) => `  ${i + 1}. ${'#'.repeat(h.level)} "${h.text}" (char position ${h.position})`).join('\n')}
-
-IMPORTANT:
-- Create exactly ${moduleCount} modules — one per major heading above
-- Use the heading text as the module title (verbatim)
-- Do NOT merge or split these sections
-- Include ALL content between consecutive headings in the corresponding module`
-      : `No structural headings were detected in this document.
-Infer module boundaries from: topic shifts, paragraph breaks, and content flow.
-Create 3–8 self-contained modules.`;
-
-    const prompt = `You are an expert educational content organiser. Your job is to divide the following content into study modules WITHOUT losing or summarising any text.
-
-${options.context ? `Subject context: ${options.context}\n\n` : ''}${structureHint}
-
-CONTENT:
-${contentForModules}
-
-RULES:
-1. Every sentence from the content must appear in exactly one module — verbatim, not summarised
-2. ${useHeadings ? `Use the ${moduleCount} headings listed above as module boundaries` : 'Identify natural topic divisions (3–8 modules)'}
-3. Module titles must match the heading text exactly (if headings were provided)
-4. Do NOT rewrite, shorten, or paraphrase any content
-5. Return a JSON array ONLY — no preamble, no markdown fences:
-[
-  { "title": "Exact Heading Text", "content": "Full verbatim text for this module...", "order": 1 },
-  ...
-]`;
-
-    try {
-      const response = await this.executeWithFailover(prompt);
-      const parsed = this.parseAIResponse(response);
-
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        throw new Error("Invalid module structure returned");
+    let generated: string[] = [];
+    if (untitled.length > 0) {
+      try {
+        generated = await this.generateSectionTitles(untitled.map((u) => u.content), options.context);
+      } catch (error) {
+        console.warn("⚠️  Section titling failed — using numbered titles:", error instanceof Error ? error.message : error);
       }
+    }
+    untitled.forEach((u, j) => {
+      sections[u.index].title = generated[j] || `Part ${u.index + 1}`;
+    });
 
-      const modules = parsed.map((m: any, i: number) => ({
+    const modules = sections.map((s, i) => {
+      const words = s.content.split(/\s+/).filter(Boolean).length;
+      return {
         course_id: options.courseId,
-        title: m.title || `Module ${i + 1}`,
-        content: m.content || "",
-        module_order: m.order || i + 1,
-        word_count: (m.content || "").split(/\s+/).length,
-        estimated_read_time: Math.ceil((m.content || "").split(/\s+/).length / 200),
-      }));
+        title: s.title as string,
+        content: s.content,
+        module_order: i + 1,
+        word_count: words,
+        estimated_read_time: Math.max(1, Math.ceil(words / 200)),
+      };
+    });
 
-      // ── FIX C: Coverage guard ────────────────────────────────────────────
-      // Warn if AI distributed <50% of content — indicates summarisation
-      const totalModuleChars = modules.reduce((sum, m) => sum + m.content.length, 0);
-      const coverageRatio = contentForModules.length > 0
-        ? totalModuleChars / contentForModules.length
-        : 1;
+    console.log(
+      `✅ Split into ${modules.length} module(s) — headings: ${method}, ` +
+      `AI-titled: ${untitled.length}, chars: ${options.content.length}`
+    );
+    return modules;
+  }
 
-      if (coverageRatio < 0.5) {
-        console.warn(
-          `⚠️  Module coverage only ${Math.round(coverageRatio * 100)}% ` +
-          `(${totalModuleChars} / ${contentForModules.length} chars). ` +
-          `AI likely summarised instead of distributing verbatim content.`
-        );
-      } else {
-        console.log(
-          `✅ Module coverage: ${Math.round(coverageRatio * 100)}% across ${modules.length} modules ` +
-          `(headings used: ${useHeadings ? `yes, ${method}` : 'no — inferred'})`
-        );
-      }
+  /** Ask the model for one short title per section, from an excerpt of each. */
+  private async generateSectionTitles(contents: string[], context?: string): Promise<string[]> {
+    const EXCERPT = 800;
+    const excerpts = contents
+      .map((c, i) => `SECTION ${i + 1}:\n${c.slice(0, EXCERPT).trim()}${c.length > EXCERPT ? " …" : ""}`)
+      .join("\n\n");
 
-      return modules;
-    } catch (error) {
-      console.error("Module parsing error:", error);
-      throw error;
-    }
+    const prompt = `You are naming sections of a student's study notes.
+${context ? `Subject context: ${context}\n` : ""}
+Below are the opening lines of ${contents.length} consecutive section(s). Give each a short, specific title (2–8 words) describing its topic. Do not number the titles.
+
+${excerpts}
+
+Return a JSON object ONLY — no preamble, no markdown fences:
+{ "titles": ["Title for section 1", ...] }
+The "titles" array must contain exactly ${contents.length} string(s), in order.`;
+
+    const parsed = this.parseAIResponse(await this.executeWithFailover(prompt));
+    const titles = Array.isArray(parsed) ? parsed : parsed?.titles;
+    if (!Array.isArray(titles)) throw new Error("Title response missing titles array");
+
+    return contents.map((_, i) => {
+      const t = typeof titles[i] === "string" ? titles[i].trim().replace(/^\d+[.):]\s+/, "").replace(/^["']+|["']+$/g, "").trim() : "";
+      return t.slice(0, 120);
+    });
   }
 
   // ── Cache helpers ────────────────────────────────────────────────────────
@@ -1430,7 +1333,6 @@ RULES:
     console.log("🤖 Running AI Provider Health Checks...");
 
     for (const [id, provider] of this.providers) {
-      if (id === "mock-ai") { results[id] = true; continue; }
       try {
         await this.makeProviderRequest(id, 'Respond with valid JSON only: {"questions":[]}');
         results[id] = true;
