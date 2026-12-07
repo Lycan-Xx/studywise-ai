@@ -1,13 +1,23 @@
-// Load environment variables FIRST, before any other imports
+// Load environment variables and the log format FIRST, before any other imports
 import './config.js';
 
 import express from 'express';
 import cors from 'cors';
 import router from './routes';
-import { verifyEnvironment } from './config.js';
+import { createLogger } from './lib/logger.js';
+import { requestLogger } from './lib/requestLog.js';
+import {
+  printBanner,
+  runAndPrintChecks,
+  interactiveEnabled,
+  startKeyboard,
+  installShutdownHandlers,
+} from './lib/devConsole.js';
 
+const log = createLogger('server');
 const app = express();
 const PORT = parseInt(process.env.PORT || '5000', 10);
+const isProduction = process.env.NODE_ENV === 'production';
 
 // Middleware
 app.use(cors({
@@ -15,11 +25,11 @@ app.use(cors({
   credentials: true
 }));
 
+// One log line per request (first, so requests rejected by the body parser are logged too)
+app.use(requestLogger());
+
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
-
-// User authentication middleware will be handled by Supabase/Auth0
-// This will be replaced with proper authentication middleware
 
 // API routes
 app.use('/api', router);
@@ -29,57 +39,64 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// Database check endpoint
+// Database check endpoint (details only outside production: it needs no login)
 app.get('/api/db-check', async (req, res) => {
   try {
     const { supabase } = await import('./lib/supabase.js');
-    
-    // Check if courses table exists
-    const { data, error } = await supabase
-      .from('courses')
-      .select('id')
-      .limit(1);
-    
+    const { error } = await supabase.from('courses').select('id', { head: true }).limit(1);
+
     if (error) {
-      return res.json({
+      return res.status(503).json({
         status: 'error',
         message: 'Database tables not found or not accessible',
-        error: error.message,
-        hint: 'Please deploy the schema from docs/new_course_centric_schema.sql'
+        ...(isProduction ? {} : { error: error.message }),
       });
     }
-    
-    return res.json({
-      status: 'ok',
-      message: 'Database tables exist and are accessible',
-      tablesChecked: ['courses']
-    });
+    return res.json({ status: 'ok', message: 'Database tables exist and are accessible' });
   } catch (error) {
-    return res.json({
+    return res.status(503).json({
       status: 'error',
       message: 'Failed to check database',
-      error: error instanceof Error ? error.message : 'Unknown error'
+      ...(isProduction ? {} : { error: error instanceof Error ? error.message : 'Unknown error' }),
     });
   }
 });
 
 // Global error handling middleware
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-  console.error('Unhandled server error:', err);
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Payload Too Large', message: 'The request is too large.' });
+  }
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Bad Request', message: 'The request body is not valid JSON.' });
+  }
+  log.error(`Unhandled error on ${req.method} ${req.originalUrl}:`, err);
   res.status(500).json({
     error: 'Internal Server Error',
-    message: err instanceof Error ? err.message : 'Unknown error occurred'
+    // Internal error messages can reveal implementation details; keep them local
+    message: isProduction ? 'Something went wrong on our side.' : (err instanceof Error ? err.message : 'Unknown error occurred'),
   });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Server running on http://0.0.0.0:${PORT}`);
-  console.log(`Health check available at http://0.0.0.0:${PORT}/health`);
-  console.log(`API endpoints available at http://0.0.0.0:${PORT}/api`);
-  
-  // Debug environment variables
-  verifyEnvironment();
+const server = app.listen(PORT, '0.0.0.0', () => {
+  printBanner(PORT);
+  void runAndPrintChecks().then(() => {
+    if (interactiveEnabled()) startKeyboard(server);
+  });
 });
+
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') {
+    log.error(`Port ${PORT} is already in use — another server is probably still running. Stop it, or start with PORT=${PORT + 1}.`);
+  } else {
+    log.error('Server failed to start:', err);
+  }
+  process.exit(1);
+});
+
+installShutdownHandlers(server);
+
+process.on('unhandledRejection', (reason) => log.error('Unhandled promise rejection:', reason));
 
 // Add TypeScript declaration for req.user
 declare global {
