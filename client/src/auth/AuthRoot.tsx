@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { Brain, User, CheckCircle, ArrowRight, Loader2 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/lib/supabase";
 import { ApiService } from "@/services/apiService";
 
 /** Read the URL once: did we just come back from Google, and did it report an error? */
@@ -52,14 +51,11 @@ export default function AuthRoot() {
 
     (async () => {
       try {
-        const { data: profile, error } = await supabase
-          .from('profiles')
-          .select('learning_goal, full_name')
-          .eq('id', user.id)
-          .single();
+        const res = await ApiService.get('/api/user/profile');
+        const profile: { learning_goal?: string | null } | null = res.ok ? await res.json() : null;
         if (cancelled) return;
 
-        if (!error && profile?.learning_goal) {
+        if (profile?.learning_goal) {
           setIsReturningUser(true);
           setCurrentStep(4); // Welcome back → "Proceed to Dashboard"
           return;
@@ -177,24 +173,14 @@ export default function AuthRoot() {
     try {
       if (user) {
         const fullName = formData.fullName || user.user_metadata?.full_name;
-        const { error } = await supabase
-          .from('profiles')
-          .upsert({
-            id: user.id,
-            full_name: fullName,
-            learning_goal: formData.learningGoal
-          });
-
-        if (error) {
+        // user_profiles is the single profile table (read by Settings and the server too)
+        const res = await ApiService.put('/api/user/profile', {
+          ...(fullName ? { full_name: fullName } : {}),
+          learning_goal: formData.learningGoal,
+        });
+        if (!res.ok) {
           setErrors({ general: "Failed to update profile. Please try again." });
           return;
-        }
-
-        // Settings and the server read the name from user_profiles; keep it in sync.
-        if (fullName) {
-          ApiService.put('/api/user/profile', { full_name: fullName }).catch((err) =>
-            console.warn('Could not sync name to user_profiles:', err)
-          );
         }
 
         setCurrentStep(3); // Show success step

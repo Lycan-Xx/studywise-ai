@@ -88,12 +88,24 @@ router.get('/user/profile', authMiddleware, async (req, res) => {
 router.put('/user/profile', authMiddleware, async (req, res) => {
   try {
     const userId = req.user!.id;
-    console.log(`👤 Updating profile for user: ${userId}`, req.body);
-    
+
+    // Only these columns may be changed by the user (never id, email, timestamps…)
+    const EDITABLE = [
+      'full_name', 'avatar_url', 'learning_goal', 'theme',
+      'default_question_type', 'default_difficulty', 'default_questions_per_module',
+    ] as const;
+    const updates: Record<string, unknown> = {};
+    for (const key of EDITABLE) {
+      if (req.body?.[key] !== undefined) updates[key] = req.body[key];
+    }
+    if (updates.learning_goal !== undefined && !['student', 'teacher', 'other'].includes(String(updates.learning_goal))) {
+      return res.status(400).json({ message: 'Invalid learning goal' });
+    }
+
     const { data, error } = await supabase
       .from('user_profiles')
-      .upsert({ 
-        ...req.body,
+      .upsert({
+        ...updates,
         id: userId,
         email: req.user!.email,
         updated_at: new Date().toISOString()

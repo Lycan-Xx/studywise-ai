@@ -78,6 +78,7 @@ export class ModuleTestController {
         .from('tests')
         .insert({
           module_id: moduleId,
+          course_id: courseId,
           user_id: userId,
           question_count: aiResponse.questions.length,
           question_type: preferences.default_question_type,
@@ -262,6 +263,7 @@ export class ModuleTestController {
         .from('tests')
         .insert({
           user_id: userId,
+          course_id: courseId,
           question_count: aiResponse.questions.length,
           question_type: preferences.default_question_type,
           difficulty: preferences.default_difficulty,
@@ -366,6 +368,17 @@ export class ModuleTestController {
         return res.status(404).json({ message: 'Questions not found' });
       }
 
+      // A test is submitted once. A repeated submit (double click, retry after a
+      // dropped connection) gets the original result back.
+      const { data: existingResult } = await supabase
+        .from('test_results')
+        .select('*')
+        .eq('test_id', testId)
+        .maybeSingle();
+      if (existingResult) {
+        return res.json({ result: existingResult, testId });
+      }
+
       // Process answers
       let correctCount = 0;
       const userAnswersToInsert = [];
@@ -386,10 +399,8 @@ export class ModuleTestController {
         });
       }
 
-      // Insert user answers
-      await supabase.from('user_answers').insert(userAnswersToInsert);
-
-      // Create test result
+      // Create the result first: the unique index on test_results.test_id makes
+      // this the step that decides which of two simultaneous submits wins.
       const scorePercentage = (correctCount / questions.length) * 100;
       
       const { data: result, error: resultError } = await supabase
@@ -397,6 +408,7 @@ export class ModuleTestController {
         .insert({
           test_id: testId,
           module_id: test.module_id,
+          course_id: test.course_id ?? null,
           user_id: userId,
           total_questions: questions.length,
           correct_answers: correctCount,
@@ -408,8 +420,23 @@ export class ModuleTestController {
         .single();
 
       if (resultError) {
+        if (resultError.code === '23505') {
+          // Lost the race to a simultaneous submit of the same test
+          const { data: winner } = await supabase
+            .from('test_results')
+            .select('*')
+            .eq('test_id', testId)
+            .single();
+          if (winner) return res.json({ result: winner, testId });
+        }
         console.error('Failed to insert test result:', resultError);
         throw new Error('Failed to create test result');
+      }
+
+      const { error: answersError } = await supabase.from('user_answers').insert(userAnswersToInsert);
+      if (answersError) {
+        // The score is already saved; only the per-question review is affected
+        console.error('Failed to save answers for test', testId, answersError);
       }
 
       // Update test status

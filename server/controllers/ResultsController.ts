@@ -173,7 +173,7 @@ export class ResultsController {
       // Get test to find module and course, verify ownership
       const { data: test } = await supabase
         .from('tests')
-        .select('module_id')
+        .select('module_id, course_id, is_exam')
         .eq('id', testId)
         .eq('user_id', userId)
         .single();
@@ -182,31 +182,42 @@ export class ResultsController {
         return res.status(404).json({ message: 'Test not found' });
       }
 
-      // Get module stats
-      const { data: moduleStats } = await supabase
-        .rpc('get_module_statistics', {
+      // Module stats (final exams cover a whole course and have no module)
+      let moduleStats: any = null;
+      let courseId: string | null = test.course_id ?? null;
+      if (test.module_id) {
+        const { data } = await supabase.rpc('get_module_statistics', {
           p_module_id: test.module_id,
           p_user_id: userId,
         });
+        moduleStats = data?.[0] || null;
 
-      // Get module to find course
-      const { data: module } = await supabase
-        .from('modules')
-        .select('course_id')
-        .eq('id', test.module_id)
-        .single();
+        if (!courseId) {
+          // Tests created before tests.course_id existed
+          const { data: module } = await supabase
+            .from('modules')
+            .select('course_id')
+            .eq('id', test.module_id)
+            .single();
+          courseId = module?.course_id ?? null;
+        }
+      }
 
-      // Get course stats
-      const { data: courseStats } = await supabase
-        .from('course_performance')
-        .select('*')
-        .eq('course_id', module?.course_id)
-        .eq('user_id', userId)
-        .single();
+      let courseStats: any = null;
+      if (courseId) {
+        const { data } = await supabase
+          .from('course_performance')
+          .select('*')
+          .eq('course_id', courseId)
+          .eq('user_id', userId)
+          .maybeSingle();
+        courseStats = data;
+      }
 
       return res.json({
-        module: moduleStats?.[0] || null,
-        course: courseStats || null,
+        module: moduleStats,
+        course: courseStats,
+        test: { course_id: courseId, module_id: test.module_id ?? null, is_exam: !!test.is_exam },
       });
     } catch (error) {
       console.error('Get test stats error:', error);
