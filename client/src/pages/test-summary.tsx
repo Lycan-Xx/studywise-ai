@@ -196,7 +196,7 @@ export default function TestSummary() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="flex min-h-[60vh] items-center justify-center">
         <div className="flex items-center gap-2 text-studywise-gray-600">
           <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
           Loading your results…
@@ -207,7 +207,7 @@ export default function TestSummary() {
 
   if (!result) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="flex min-h-[60vh] items-center justify-center">
         <p className="text-studywise-gray-600">Test result not found</p>
       </div>
     );
@@ -217,8 +217,8 @@ export default function TestSummary() {
   const answerFor = (id: string) => userAnswers.find((a) => a.question_id === id);
 
   return (
-    <div className="min-h-screen bg-studywise-gray-50 py-8">
-      <div className="max-w-4xl mx-auto px-4">
+    <div className="mx-auto max-w-4xl">
+      <div>
         {/* Header */}
         <div className="bg-white rounded-lg shadow-sm p-6 sm:p-8 mb-6">
           <h1 className="text-3xl font-bold text-studywise-gray-900 mb-6">Test complete</h1>
