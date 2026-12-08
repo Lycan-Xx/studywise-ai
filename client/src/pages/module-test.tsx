@@ -122,7 +122,7 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
 
   if (loading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-studywise-gray-50">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-studywise-gray-50">
         <div className="text-center space-y-4">
           <Loader2 className="w-12 h-12 animate-spin mx-auto text-primary" />
           <p className="text-lg font-medium text-studywise-gray-900">Generating test...</p>
@@ -134,7 +134,7 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
 
   if (error) {
     return (
-      <div className="h-screen flex items-center justify-center bg-studywise-gray-50 p-6">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-studywise-gray-50 p-6">
         <div className="max-w-md text-center space-y-6">
           <AlertTriangle className="w-16 h-16 mx-auto text-red-500" />
           <div>
@@ -178,7 +178,7 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
 
   // Fallback
   return (
-    <div className="h-screen flex items-center justify-center">
+    <div className="flex min-h-[100dvh] items-center justify-center">
       <div className="text-center">
         <p className="text-studywise-gray-600">No test data available</p>
         <Button

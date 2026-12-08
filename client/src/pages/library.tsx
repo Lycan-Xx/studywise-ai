@@ -60,8 +60,8 @@ export default function Library() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <header className="mb-6 flex items-center justify-between gap-4">
-        <div>
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold text-studywise-gray-900">Library</h1>
           {!loading && !error && courses.length > 0 && (
             <p className="mt-1 text-sm text-studywise-gray-500">
@@ -69,7 +69,7 @@ export default function Library() {
             </p>
           )}
         </div>
-        <Button onClick={() => setLocation('/dashboard')} className="gap-2">
+        <Button onClick={() => setLocation('/dashboard')} className="flex-shrink-0 gap-2">
           <Plus className="h-4 w-4" aria-hidden="true" />
           New course
         </Button>

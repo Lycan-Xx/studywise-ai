@@ -107,7 +107,7 @@ export default function Results() {
 
   return (
     <PageShell>
-      <dl className="mb-8 grid grid-cols-3 gap-3">
+      <dl className="mb-8 grid grid-cols-3 gap-2 sm:gap-3">
         <Stat label="Tests taken" value={String(summary.tests)} />
         <Stat
           label="Average score"
@@ -129,7 +129,7 @@ export default function Results() {
                 onClick={() => toggle(course.course_id)}
                 aria-expanded={isOpen}
                 aria-controls={panelId}
-                className="flex w-full items-center gap-4 px-5 py-4 text-left transition-colors hover:bg-studywise-gray-50 focus:outline-none focus-visible:bg-studywise-gray-50"
+                className="flex w-full items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-studywise-gray-50 focus:outline-none focus-visible:bg-studywise-gray-50 sm:gap-4 sm:px-5"
               >
                 <div className="min-w-0 flex-1">
                   <h3 className="truncate font-medium text-studywise-gray-900">{course.course_title}</h3>
@@ -144,9 +144,9 @@ export default function Results() {
                     />
                   </div>
                 </div>
-                <div className="text-right">
+                <div className="flex-shrink-0 text-right">
                   {started ? (
-                    <span className={`text-2xl font-semibold ${scoreTone(course.overall_average_score)}`}>
+                    <span className={`text-xl font-semibold sm:text-2xl ${scoreTone(course.overall_average_score)}`}>
                       {Math.round(course.overall_average_score)}%
                     </span>
                   ) : (
@@ -185,7 +185,7 @@ function ModuleList({ courseId }: { courseId: string }) {
   return (
     <>
       {query.isPending ? (
-        <div className="space-y-3 px-5 py-4" aria-busy="true">
+        <div className="space-y-3 px-4 py-4 sm:px-5" aria-busy="true">
           {[0, 1, 2].map((i) => (
             <div key={i} className="flex items-center justify-between">
               <Skeleton className="h-4 w-1/2" />
@@ -194,22 +194,22 @@ function ModuleList({ courseId }: { courseId: string }) {
           ))}
         </div>
       ) : !query.data ? (
-        <p className="px-5 py-4 text-sm text-studywise-gray-500">
+        <p className="px-4 py-4 text-sm text-studywise-gray-500 sm:px-5">
           Could not load modules.{' '}
           <button onClick={() => void query.refetch()} className="text-primary underline underline-offset-2">
             Try again
           </button>
         </p>
       ) : modules.length === 0 ? (
-        <p className="px-5 py-4 text-sm text-studywise-gray-500">This course has no modules.</p>
+        <p className="px-4 py-4 text-sm text-studywise-gray-500 sm:px-5">This course has no modules.</p>
       ) : (
         <ul className="divide-y divide-studywise-gray-100">
           {modules.map((m, i) => {
             const tested = m.total_attempts > 0;
             const testHref = `/courses/${courseId}/modules/${m.module_id}/test`;
             return (
-              <li key={m.module_id} className="flex items-center gap-4 px-5 py-3">
-                <span className="w-5 text-xs font-medium text-studywise-gray-400">{m.module_order ?? i + 1}</span>
+              <li key={m.module_id} className="flex items-center gap-3 px-4 py-3 sm:gap-4 sm:px-5">
+                <span className="w-5 flex-shrink-0 text-xs font-medium text-studywise-gray-400">{m.module_order ?? i + 1}</span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm text-studywise-gray-900">{m.module_title}</p>
                   <p className="text-xs text-studywise-gray-500">
@@ -228,10 +228,10 @@ function ModuleList({ courseId }: { courseId: string }) {
                     </div>
                   </div>
                 )}
-                <span className={`w-12 text-right text-sm font-semibold ${tested ? scoreTone(m.average_score) : 'text-studywise-gray-300'}`}>
+                <span className={`w-10 flex-shrink-0 text-right text-sm font-semibold sm:w-12 ${tested ? scoreTone(m.average_score) : 'text-studywise-gray-300'}`}>
                   {tested ? `${Math.round(m.average_score)}%` : '—'}
                 </span>
-                <Link href={testHref} className="w-16 text-right text-sm text-primary hover:underline underline-offset-2">
+                <Link href={testHref} className="flex-shrink-0 whitespace-nowrap text-right text-sm text-primary hover:underline underline-offset-2">
                   {tested ? 'Retake' : 'Take test'}
                 </Link>
               </li>
@@ -257,9 +257,9 @@ function PageShell({ children }: { children: React.ReactNode }) {
 
 function Stat({ label, value, valueClass = 'text-studywise-gray-900' }: { label: string; value: string; valueClass?: string }) {
   return (
-    <div className="rounded-xl border border-studywise-gray-200 bg-white p-4">
-      <dt className="text-xs text-studywise-gray-500">{label}</dt>
-      <dd className={`mt-1 text-xl font-semibold sm:text-2xl ${valueClass}`}>{value}</dd>
+    <div className="rounded-xl border border-studywise-gray-200 bg-white p-3 sm:p-4">
+      <dt className="text-xs leading-tight text-studywise-gray-500">{label}</dt>
+      <dd className={`mt-1 text-lg font-semibold sm:text-2xl ${valueClass}`}>{value}</dd>
     </div>
   );
 }
@@ -267,9 +267,9 @@ function Stat({ label, value, valueClass = 'text-studywise-gray-900' }: { label:
 function ResultsSkeleton() {
   return (
     <PageShell>
-      <div className="mb-8 grid grid-cols-3 gap-3" aria-busy="true" aria-label="Loading results">
+      <div className="mb-8 grid grid-cols-3 gap-2 sm:gap-3" aria-busy="true" aria-label="Loading results">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="rounded-xl border border-studywise-gray-200 bg-white p-4">
+          <div key={i} className="rounded-xl border border-studywise-gray-200 bg-white p-3 sm:p-4">
             <Skeleton className="h-3 w-16" />
             <Skeleton className="mt-2 h-7 w-12" />
           </div>
@@ -277,7 +277,7 @@ function ResultsSkeleton() {
       </div>
       <div className="space-y-3">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="flex items-center gap-4 rounded-xl border border-studywise-gray-200 bg-white px-5 py-4">
+          <div key={i} className="flex items-center gap-4 rounded-xl border border-studywise-gray-200 bg-white px-4 py-4 sm:px-5">
             <div className="flex-1">
               <Skeleton className="h-4 w-1/2" />
               <Skeleton className="mt-2 h-3 w-1/3" />

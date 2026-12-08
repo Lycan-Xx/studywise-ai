@@ -276,7 +276,7 @@ ${profileInfo.fullName || 'StudyWise AI User'}`);
   };
 
   return (
-    <div className="max-w-4xl">
+    <div className="mx-auto max-w-4xl">
       <div className="mb-8">
         <h1 className="text-3xl font-bold text-studywise-gray-900 mb-2">
           Profile Settings
@@ -290,8 +290,8 @@ ${profileInfo.fullName || 'StudyWise AI User'}`);
       <Card className="shadow-sm border-studywise-gray-200 mb-6">
         <CardContent className="p-6">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div className="flex items-center space-x-4">
-              <div className="w-20 h-20 rounded-2xl border-2 border-studywise-gray-200 overflow-hidden flex items-center justify-center">
+            <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+              <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-studywise-gray-200 sm:h-20 sm:w-20">
                 {profileInfo.avatarUrl ? (
                   <img
                     src={profileInfo.avatarUrl}
@@ -320,12 +320,12 @@ ${profileInfo.fullName || 'StudyWise AI User'}`);
                   </div>
                 )}
               </div>
-              <div>
-                <h2 className="text-xl font-semibold text-studywise-gray-900">
+              <div className="min-w-0">
+                <h2 className="truncate text-xl font-semibold text-studywise-gray-900">
                   {profileInfo.fullName || 'User'}
                 </h2>
-                <p className="text-studywise-gray-600">{profileInfo.email}</p>
-                <p className="text-sm text-studywise-gray-500">@{profileInfo.username}</p>
+                <p className="truncate text-studywise-gray-600">{profileInfo.email}</p>
+                <p className="truncate text-sm text-studywise-gray-500">@{profileInfo.username}</p>
               </div>
             </div>
             <div className="flex md:block justify-end w-full md:w-auto">
@@ -518,8 +518,8 @@ ${profileInfo.fullName || 'StudyWise AI User'}`);
           </div> */}
 
           {/* <div className="border-t border-studywise-gray-200 pt-6"> */}
-            <div className="flex items-center justify-between">
-              <div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
                 <h4 className="text-sm font-medium text-red-600">Delete Account</h4>
                 <p className="text-sm text-studywise-gray-500">Permanently delete your account and all associated data</p>
               </div>
@@ -527,7 +527,7 @@ ${profileInfo.fullName || 'StudyWise AI User'}`);
                 onClick={() => setShowDeleteDialog(true)}
                 variant="outline"
                 size="sm"
-                className="border-red-300 text-red-600 hover:bg-red-50"
+                className="w-full flex-shrink-0 border-red-300 text-red-600 hover:bg-red-50 sm:w-auto"
               >
                 Delete Account
               </Button>

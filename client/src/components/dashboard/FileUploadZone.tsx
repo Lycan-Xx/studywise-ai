@@ -75,20 +75,22 @@ export function FileUploadZone({ file, onFileSelect, onClear, onInvalidFile, onP
 
   if (file) {
     return (
-      <div className="flex items-center gap-3 rounded-xl border border-studywise-gray-200 bg-white p-4">
+      <div className="flex flex-col gap-3 rounded-xl border border-studywise-gray-200 bg-white p-4 sm:flex-row sm:items-center">
         {hiddenInput}
-        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary/10">
-          {isImageFile(file) ? (
-            <ImageIcon className="h-5 w-5 text-primary" aria-hidden="true" />
-          ) : (
-            <FileText className="h-5 w-5 text-primary" aria-hidden="true" />
-          )}
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary/10">
+            {isImageFile(file) ? (
+              <ImageIcon className="h-5 w-5 text-primary" aria-hidden="true" />
+            ) : (
+              <FileText className="h-5 w-5 text-primary" aria-hidden="true" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-medium text-studywise-gray-900">{file.name}</p>
+            <p className="text-sm text-studywise-gray-500">{formatSize(file.size)}</p>
+          </div>
         </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-studywise-gray-900">{file.name}</p>
-          <p className="text-sm text-studywise-gray-500">{formatSize(file.size)}</p>
-        </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center justify-end gap-1 sm:flex-shrink-0">
           {onPreview && (
             <Button variant="ghost" size="sm" onClick={onPreview} disabled={disabled}>
               Preview
