@@ -62,19 +62,30 @@ export interface RebuildStatus {
   } | null;
 }
 
+export interface CourseSource {
+  /** Null before the sources migration */
+  id: string | null;
+  filename: string | null;
+  file_type: string | null;
+  added_at: string;
+  characters: number | null;
+  words: number | null;
+  /** Modules built from this source */
+  modules: number | null;
+  /** Module test results that removing it would delete */
+  results: number | null;
+}
+
 export interface CourseSettings {
   title: string;
   user_context: string;
   module_length: ModuleLength;
   /** The instructions changed since the modules were built */
   instructions_changed: boolean;
-  sources: Array<{
-    filename: string | null;
-    file_type: string | null;
-    added_at: string;
-    characters: number | null;
-    words: number | null;
-  }>;
+  sources: CourseSource[];
+  /** Sources can be added and removed (false until the database migration is applied) */
+  sources_enabled?: boolean;
+  max_sources?: number;
   /** Null until the database migration for rebuilding is applied */
   rebuild: RebuildStatus | null;
   /** Test results a rebuild would delete (null if unknown) */

@@ -19,6 +19,7 @@ const log = createLogger('usage');
 export type UsageFeature =
   | 'course_creation'
   | 'course_rebuild'
+  | 'course_sources'
   | 'test_generation'
   | 'exam_generation'
   | 'analysis'
@@ -49,6 +50,7 @@ export function usageContext(): UsageContext | undefined {
 export function featureForRoute(method: string, path: string): UsageFeature {
   if (method === 'POST' && /\/courses\/generate$/.test(path)) return 'course_creation';
   if (method === 'POST' && /\/courses\/[^/]+\/(retry|rebuild)$/.test(path)) return 'course_rebuild';
+  if (method === 'POST' && /\/courses\/[^/]+\/sources$/.test(path)) return 'course_sources';
   if (/\/test\/generate$/.test(path)) return 'test_generation';
   if (/\/exam\/generate$/.test(path)) return 'exam_generation';
   if (/\/insights\/request$|\/submit$/.test(path)) return 'analysis';

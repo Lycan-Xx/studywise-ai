@@ -4,6 +4,7 @@ import { aiService } from '../services/AIService';
 import { formatCourse, needsFormatting, tidyText } from '../services/formatting/ModuleFormatter.js';
 import { rebuildCourse, rebuildStatus, courseResultCount, RebuildError, MIGRATION_NEEDED } from '../services/CourseRebuild.js';
 import { isModuleLength, type ModuleLength } from '../services/moduleSplitter.js';
+import { addSource, ensureSources, listSources, readNewSource, removeSource, MAX_SOURCES } from '../services/CourseSources.js';
 
 /** Longest course title and instructions accepted */
 const TITLE_MAX = 150;
@@ -120,6 +121,7 @@ export class CourseController {
           .insert(modules);
 
         if (modulesError) throw modulesError;
+        await ensureSources(course.id).catch((err) => console.warn('Could not record the course source:', err?.message ?? err));
 
         // Update course status
         await supabase
@@ -409,21 +411,33 @@ export class CourseController {
 
       const builtContext = builtError ? course.user_context : built?.built_context ?? course.user_context;
       const resultsCount = await courseResultCount(courseId).catch(() => null);
+      // The course's sources; before migration 20261210090000, its one text
+      let sources = await listSources(courseId).catch(() => null);
+      if (sources && sources.length === 0) {
+        await ensureSources(courseId).catch(() => {});
+        sources = await listSources(courseId).catch(() => null);
+      }
       return res.json({
         title: course.title,
         user_context: course.user_context ?? '',
         module_length: (built?.module_length as ModuleLength) ?? 'standard',
         /** The instructions changed since the modules were built */
         instructions_changed: (course.user_context ?? '') !== (builtContext ?? ''),
-        sources: [
+        sources: sources ?? [
           {
+            id: null,
             filename: course.source_filename,
             file_type: course.source_file_type,
             added_at: course.created_at,
             characters: (size as any)?.characters ?? null,
             words: (size as any)?.words ?? null,
+            modules: null,
+            results: null,
           },
         ],
+        /** Adding and removing sources works (migration applied) */
+        sources_enabled: !!sources,
+        max_sources: MAX_SOURCES,
         rebuild,
         /** Test results a rebuild would delete */
         results_count: resultsCount,
@@ -457,6 +471,43 @@ export class CourseController {
       return res.json({ course, outcome, rebuild: await rebuildStatus(courseId, userId) });
     } catch (error) {
       return sendRebuildError(res, error, 'Failed to rebuild the course');
+    }
+  }
+
+  /**
+   * Add material to a course: its text becomes new modules after the
+   * existing ones. Scores are untouched.
+   * POST /api/courses/:courseId/sources  { filename, file_type, content, detected_headings?, heading_detection_method? }
+   */
+  static async addSource(req: Request, res: Response) {
+    try {
+      const { courseId } = req.params;
+      const source = readNewSource(req.body);
+      if (typeof source === 'string') return res.status(400).json({ message: source });
+      const outcome = await addSource(courseId, req.user!.id, source);
+      const { data: course } = await supabase.from('courses').select(COURSE_COLUMNS).eq('id', courseId).single();
+      return res.json({ course, outcome });
+    } catch (error) {
+      return sendRebuildError(res, error, 'Failed to add the material');
+    }
+  }
+
+  /**
+   * Remove a source and the modules built from it
+   * DELETE /api/courses/:courseId/sources/:sourceId?discard_scores=true
+   *
+   * Refused (409) when its modules have test results, unless discard_scores
+   * is true (the student confirmed).
+   */
+  static async removeSource(req: Request, res: Response) {
+    try {
+      const { courseId, sourceId } = req.params;
+      if (!/^[0-9a-f-]{36}$/i.test(sourceId)) return res.status(400).json({ message: 'Invalid source' });
+      const outcome = await removeSource(courseId, req.user!.id, sourceId, req.query.discard_scores === 'true');
+      const { data: course } = await supabase.from('courses').select(COURSE_COLUMNS).eq('id', courseId).single();
+      return res.json({ course, outcome });
+    } catch (error) {
+      return sendRebuildError(res, error, 'Failed to remove the source');
     }
   }
 

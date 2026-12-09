@@ -1,5 +1,5 @@
 /**
- * Rebuilding a course's modules from its source text, with the student's
+ * Rebuilding a course's modules from its source texts, with the student's
  * current instructions and chosen module length.
  *
  * Safe by construction:
@@ -131,6 +131,22 @@ export async function rebuildStatus(courseId: string, userId: string): Promise<R
   };
 }
 
+/**
+ * The text to rebuild from: the course's sources (migration 20261210090000),
+ * or, before that migration, the one text saved on the course.
+ */
+async function rebuildSources(course: { id: string; source_content: string; detected_headings: any; heading_detection_method: string | null }) {
+  // Loaded here, not at the top: CourseSources imports this module
+  const { sourcesForRebuild, SOURCES_MIGRATION_NEEDED } = await import('./CourseSources.js');
+  try {
+    const sources = await sourcesForRebuild(course.id);
+    if (sources.length) return sources;
+  } catch (err) {
+    if (err !== SOURCES_MIGRATION_NEEDED) throw err;
+  }
+  return [{ id: null, content: course.source_content, detected_headings: course.detected_headings, heading_detection_method: course.heading_detection_method }];
+}
+
 // ─── Rebuild ─────────────────────────────────────────────────────────────────
 
 export interface RebuildOutcome {
@@ -203,14 +219,20 @@ export async function rebuildCourse(
 
   try {
     const instructions: string | null = course.user_context?.trim() || null;
-    const parts = await aiService.parseContentIntoModules({
-      content: course.source_content,
-      context: instructions ?? undefined,
-      courseId,
-      detectedHeadings: course.detected_headings || [],
-      headingDetectionMethod: course.heading_detection_method || 'none',
-      moduleLength,
-    });
+    // Each source is split on its own, in order; their modules follow one another
+    const sources = await rebuildSources(course);
+    const parts: Array<Awaited<ReturnType<typeof aiService.parseContentIntoModules>>[number] & { source_id: string | null }> = [];
+    for (const source of sources) {
+      const split = await aiService.parseContentIntoModules({
+        content: source.content,
+        context: instructions ?? undefined,
+        courseId,
+        detectedHeadings: source.detected_headings || [],
+        headingDetectionMethod: source.heading_detection_method || 'none',
+        moduleLength,
+      });
+      for (const p of split) parts.push({ ...p, module_order: parts.length + 1, source_id: source.id });
+    }
 
     const { data: oldModules, error: oldError } = await supabase
       .from('modules')
@@ -224,6 +246,7 @@ export async function rebuildCourse(
       const same = old.find((o) => o.content === p.content);
       return {
         id: randomUUID(),
+        source_id: p.source_id,
         title: p.title,
         content: p.content,
         module_order: p.module_order,
