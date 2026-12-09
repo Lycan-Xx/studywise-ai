@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useCoursePerformance, useModulePerformance } from '@/lib/queries';
 import { percent, scoreBarTone, scoreTone, timeAgo } from '@/lib/format';
+import { PageHeader } from '@/components/layout/PageHeader';
 
 interface CourseResult {
   course_id: string;
@@ -132,7 +133,7 @@ export default function Results() {
                 className="flex w-full items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-studywise-gray-50 focus:outline-none focus-visible:bg-studywise-gray-50 sm:gap-4 sm:px-5"
               >
                 <div className="min-w-0 flex-1">
-                  <h3 className="truncate font-medium text-studywise-gray-900">{course.course_title}</h3>
+                  <h3 className="line-clamp-2 font-medium text-studywise-gray-900 [overflow-wrap:anywhere]">{course.course_title}</h3>
                   <p className="mt-0.5 text-sm text-studywise-gray-500">
                     {course.modules_tested}/{course.total_modules} modules tested
                     {started && ` · ${course.total_tests_taken} ${course.total_tests_taken === 1 ? 'test' : 'tests'} · ${timeAgo(course.last_studied_at)}`}
@@ -211,7 +212,7 @@ function ModuleList({ courseId }: { courseId: string }) {
               <li key={m.module_id} className="flex items-center gap-3 px-4 py-3 sm:gap-4 sm:px-5">
                 <span className="w-5 flex-shrink-0 text-xs font-medium text-studywise-gray-400">{m.module_order ?? i + 1}</span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm text-studywise-gray-900">{m.module_title}</p>
+                  <p className="line-clamp-2 text-sm text-studywise-gray-900 [overflow-wrap:anywhere]">{m.module_title}</p>
                   <p className="text-xs text-studywise-gray-500">
                     {tested
                       ? `${m.total_attempts} ${m.total_attempts === 1 ? 'attempt' : 'attempts'} · best ${Math.round(m.best_score)}% · ${timeAgo(m.last_attempt_at)}`
@@ -246,10 +247,7 @@ function ModuleList({ courseId }: { courseId: string }) {
 function PageShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="mx-auto max-w-3xl">
-      <header className="mb-6">
-        <h1 className="text-2xl font-semibold text-studywise-gray-900">Scores</h1>
-        <p className="mt-1 text-sm text-studywise-gray-500">How you're doing across your courses.</p>
-      </header>
+      <PageHeader title="Scores" description="How you're doing across your courses." />
       {children}
     </div>
   );

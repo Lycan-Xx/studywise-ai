@@ -220,49 +220,49 @@ export default function TestSummary() {
     <div className="mx-auto max-w-4xl">
       <div>
         {/* Header */}
-        <div className="bg-white rounded-lg shadow-sm p-6 sm:p-8 mb-6">
-          <h1 className="text-3xl font-bold text-studywise-gray-900 mb-6">Test complete</h1>
+        <div className="mb-6 rounded-xl border border-studywise-gray-200 bg-white p-4 sm:p-6">
+          <h1 className="mb-4 text-2xl font-semibold text-studywise-gray-900 sm:mb-6">Test complete</h1>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 mb-6">
-            <div className="text-center p-4 bg-primary/5 rounded-lg">
-              <p className="text-sm text-studywise-gray-600 mb-1">Your score</p>
-              <p className="text-4xl font-bold text-primary">{Math.round(result.score_percentage)}%</p>
-              <p className="text-sm text-studywise-gray-600 mt-1">
+          <div className="mb-6 grid grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))] gap-2 sm:gap-4">
+            <div className="rounded-lg bg-primary/5 p-3 text-center sm:p-4">
+              <p className="mb-1 text-xs text-studywise-gray-600 sm:text-sm">Your score</p>
+              <p className="text-2xl font-bold text-primary sm:text-4xl">{Math.round(result.score_percentage)}%</p>
+              <p className="mt-1 text-xs text-studywise-gray-600 sm:text-sm">
                 {result.correct_answers}/{result.total_questions} correct
               </p>
             </div>
 
             {moduleStats && (
-              <div className="text-center p-4 bg-studywise-gray-50 rounded-lg">
-                <p className="text-sm text-studywise-gray-600 mb-1">Module average</p>
-                <p className="text-3xl font-bold text-studywise-gray-900">{Math.round(Number(moduleStats.average_score))}%</p>
-                <p className="text-sm text-studywise-gray-600 mt-1">{moduleStats.total_attempts} attempts</p>
+              <div className="rounded-lg bg-studywise-gray-50 p-3 text-center sm:p-4">
+                <p className="mb-1 text-xs text-studywise-gray-600 sm:text-sm">Module average</p>
+                <p className="text-2xl font-bold text-studywise-gray-900 sm:text-3xl">{Math.round(Number(moduleStats.average_score))}%</p>
+                <p className="mt-1 text-xs text-studywise-gray-600 sm:text-sm">{moduleStats.total_attempts} attempts</p>
               </div>
             )}
 
-            <div className="text-center p-4 bg-studywise-gray-50 rounded-lg">
-              <p className="text-sm text-studywise-gray-600 mb-1">Time spent</p>
-              <p className="text-3xl font-bold text-studywise-gray-900">{formatTime(result.total_time_seconds)}</p>
-              <p className="text-sm text-studywise-gray-600 mt-1">mm:ss</p>
+            <div className="rounded-lg bg-studywise-gray-50 p-3 text-center sm:p-4">
+              <p className="mb-1 text-xs text-studywise-gray-600 sm:text-sm">Time spent</p>
+              <p className="text-2xl font-bold text-studywise-gray-900 sm:text-3xl">{formatTime(result.total_time_seconds)}</p>
+              <p className="mt-1 text-xs text-studywise-gray-600 sm:text-sm">mm:ss</p>
             </div>
 
             {courseStats && (
-              <div className="text-center p-4 bg-studywise-gray-50 rounded-lg">
-                <p className="text-sm text-studywise-gray-600 mb-1">Course average</p>
-                <p className="text-3xl font-bold text-studywise-gray-900">{Math.round(Number(courseStats.overall_average_score))}%</p>
-                <p className="text-sm text-studywise-gray-600 mt-1">All modules</p>
+              <div className="rounded-lg bg-studywise-gray-50 p-3 text-center sm:p-4">
+                <p className="mb-1 text-xs text-studywise-gray-600 sm:text-sm">Course average</p>
+                <p className="text-2xl font-bold text-studywise-gray-900 sm:text-3xl">{Math.round(Number(courseStats.overall_average_score))}%</p>
+                <p className="mt-1 text-xs text-studywise-gray-600 sm:text-sm">All modules</p>
               </div>
             )}
           </div>
 
-          <div className="flex flex-wrap gap-3">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3">
             <Button onClick={handleBackToCourse} variant="outline" className="gap-2">
               <ArrowLeft className="w-4 h-4" />
               Back to course
             </Button>
             <Button onClick={handleRetakeTest} disabled={!courseId} variant="outline" className="gap-2">
               <RotateCcw className="w-4 h-4" />
-              Retake this test
+              Retake test
             </Button>
           </div>
         </div>
@@ -271,7 +271,7 @@ export default function TestSummary() {
         {analysis ? (
           <AnalysisPanel analysis={analysis} />
         ) : analysisPending && !analysisSlow ? (
-          <div className="bg-white rounded-lg shadow-sm p-6 mb-6" aria-live="polite">
+          <div className="mb-6 rounded-xl border border-studywise-gray-200 bg-white p-4 sm:p-6" aria-live="polite">
             <div className="flex items-center gap-3">
               <Loader2 className="w-5 h-5 animate-spin text-primary" aria-hidden="true" />
               <div>
@@ -285,7 +285,7 @@ export default function TestSummary() {
         ) : result.insights_text && !analysisSlow && result.insights_status !== 'failed' ? (
           <LegacyAnalysis result={result} />
         ) : (
-          <div className="bg-white rounded-lg shadow-sm p-6 mb-6 sm:flex sm:items-center sm:justify-between sm:gap-6">
+          <div className="mb-6 rounded-xl border border-studywise-gray-200 bg-white p-4 sm:p-6 sm:flex sm:items-center sm:justify-between sm:gap-6">
             <div>
               <h2 className="font-semibold text-studywise-gray-900 flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-primary" aria-hidden="true" />
@@ -305,8 +305,8 @@ export default function TestSummary() {
         )}
 
         {/* Question review */}
-        <div className="bg-white rounded-lg shadow-sm p-6">
-          <h2 className="text-xl font-semibold text-studywise-gray-900 mb-6">Question review</h2>
+        <div className="rounded-xl border border-studywise-gray-200 bg-white p-4 sm:p-6">
+          <h2 className="mb-4 text-lg font-semibold text-studywise-gray-900 sm:mb-6 sm:text-xl">Question review</h2>
 
           <div className="space-y-6">
             {questions.map((question, index) => {
@@ -461,13 +461,13 @@ function AnalysisPanel({ analysis }: { analysis: Analysis }) {
   }
 
   return (
-    <div className="bg-white rounded-lg shadow-sm p-6 mb-6 space-y-6">
+    <div className="mb-6 space-y-6 rounded-xl border border-studywise-gray-200 bg-white p-4 sm:p-6">
       <div>
         <h2 className="text-sm font-semibold uppercase tracking-wide text-primary flex items-center gap-2 mb-2">
           <Sparkles className="w-4 h-4" aria-hidden="true" />
           Your analysis
         </h2>
-        <p className="text-xl font-semibold text-studywise-gray-900 leading-snug">{withQuestionLinks(analysis.headline)}</p>
+        <p className="text-lg font-semibold leading-snug text-studywise-gray-900 sm:text-xl">{withQuestionLinks(analysis.headline)}</p>
         {analysis.summary && <p className="mt-2 text-studywise-gray-700 leading-relaxed">{withQuestionLinks(analysis.summary)}</p>}
         {chips.length > 0 && (
           <div className="mt-4 flex flex-wrap gap-2">
@@ -569,8 +569,8 @@ function AnalysisPanel({ analysis }: { analysis: Analysis }) {
 /** Analyses generated before the personalised version */
 function LegacyAnalysis({ result }: { result: TestResult }) {
   return (
-    <div className="bg-white rounded-lg shadow-sm p-6 mb-6">
-      <h2 className="text-xl font-semibold text-studywise-gray-900 mb-4 flex items-center gap-2">
+    <div className="mb-6 rounded-xl border border-studywise-gray-200 bg-white p-4 sm:p-6">
+      <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-studywise-gray-900 sm:text-xl">
         <Sparkles className="w-5 h-5 text-primary" />
         AI analysis
       </h2>

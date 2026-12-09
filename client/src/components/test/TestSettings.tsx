@@ -94,7 +94,6 @@ export function TestSettings({ testTitle, questionCount, onStartTest, onBack }: 
           onClick={onBack}
           variant="outline"
           size="lg"
-          className="border-2 px-6 py-3 border-black text-slate-700 hover:border-slate-300 hover:bg-slate-50"
         >
           Back
         </Button>

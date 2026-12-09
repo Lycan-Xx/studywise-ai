@@ -26,7 +26,7 @@ export function CourseCard({ course, menu, footer, busy }: CourseCardProps) {
 
   return (
     <div
-      className={`relative rounded-xl border border-studywise-gray-200 bg-white transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-primary/40 ${
+      className={`relative min-w-0 rounded-xl border border-studywise-gray-200 bg-white transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-primary/40 ${
         busy ? 'opacity-60 pointer-events-none' : ''
       }`}
     >
@@ -35,7 +35,7 @@ export function CourseCard({ course, menu, footer, busy }: CourseCardProps) {
         className="block p-5 focus:outline-none"
         title={course.source_filename}
       >
-        <h3 className="font-semibold text-studywise-gray-900 line-clamp-2 pr-8 min-h-[3rem]">
+        <h3 className="font-semibold text-studywise-gray-900 line-clamp-2 pr-8 sm:min-h-[3rem] [overflow-wrap:anywhere]">
           {course.title}
         </h3>
         <p className="mt-1 text-sm text-studywise-gray-500">

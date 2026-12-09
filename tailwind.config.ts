@@ -41,6 +41,23 @@ export default {
           DEFAULT: "var(--destructive)",
           foreground: "var(--destructive-foreground)",
         },
+        // The app's own palette. The variables hold whole colours (hsl(...)),
+        // so they are used as they are: wrapping them in hsl() again voids them
+        studywise: {
+          bg: "var(--studywise-bg)",
+          gray: {
+            "50": "var(--studywise-gray-50)",
+            "100": "var(--studywise-gray-100)",
+            "200": "var(--studywise-gray-200)",
+            "300": "var(--studywise-gray-300)",
+            "400": "var(--studywise-gray-400)",
+            "500": "var(--studywise-gray-500)",
+            "600": "var(--studywise-gray-600)",
+            "700": "var(--studywise-gray-700)",
+            "800": "var(--studywise-gray-800)",
+            "900": "var(--studywise-gray-900)",
+          },
+        },
         border: "var(--border)",
         input: "var(--input)",
         ring: "var(--ring)",
