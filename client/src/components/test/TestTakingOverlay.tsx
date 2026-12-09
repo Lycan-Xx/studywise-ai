@@ -262,7 +262,7 @@ export function TestTakingOverlay({
               onClick={() => setShowExitModal(true)}
               variant="outline"
               size="lg"
-              className="border-2 px-6 py-3 border-black text-slate-700 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-2"
+              className="flex items-center gap-2"
             >
               <ArrowLeft className="w-4 h-4" />
               <span className="hidden sm:inline">Exit</span>
@@ -322,7 +322,7 @@ export function TestTakingOverlay({
                 onClick={() => setShowExitModal(true)}
                 variant="outline"
                 size="lg"
-                className="border-2 px-6 py-3 border-black text-slate-700 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-2"
+                className="flex items-center gap-2"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Exit</span>
@@ -442,7 +442,7 @@ export function TestTakingOverlay({
                     disabled={safeCurrentQuestionIndex === 0}
                     variant="outline"
                     size="lgsm"
-                    className="border-2 px-6 py-3 border-black text-slate-700 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <ChevronLeft className="w-4 h-4" />
                     <span className="text-sm">Previous</span>
@@ -481,7 +481,7 @@ export function TestTakingOverlay({
                   disabled={safeCurrentQuestionIndex === 0}
                   variant="outline"
                   size="sm"
-                  className="border-2 px-6 py-3 border-black text-slate-700 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <ChevronLeft className="w-4 h-4" />
                   <span className="text-base">Previous</span>

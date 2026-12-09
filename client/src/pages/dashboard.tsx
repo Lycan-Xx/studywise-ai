@@ -14,6 +14,7 @@ import { prepareDocument, joinTextPages, isImageFile } from '@/utils/pageExtract
 import { MAX_SCANNED_PAGES } from '@/services/ingestService';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
+import { PageHeader } from '@/components/layout/PageHeader';
 
 const MAX_CONTEXT = 500;
 const PREVIEW_CHARS = 5000;
@@ -111,12 +112,11 @@ export default function Dashboard() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <header className="mb-8">
-        <h1 className="text-2xl font-semibold text-studywise-gray-900">
-          {greeting()}{firstName ? `, ${firstName}` : ''}
-        </h1>
-        <p className="mt-1 text-studywise-gray-600">Turn your notes into a course you can test yourself on.</p>
-      </header>
+      <PageHeader
+        title={`${greeting()}${firstName ? `, ${firstName}` : ''}`}
+        description="Turn your notes into a course you can test yourself on."
+        className="mb-8"
+      />
 
       {/* Create a course */}
       <section aria-labelledby="create-heading" className="space-y-3">
@@ -213,7 +213,7 @@ export default function Dashboard() {
             <h2 id="recent-heading" className="mb-4 text-sm font-medium text-studywise-gray-500">
               Continue studying
             </h2>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <CourseCardSkeleton />
               <CourseCardSkeleton />
               <CourseCardSkeleton />
@@ -236,7 +236,7 @@ export default function Dashboard() {
                 View all{courses.length > 3 ? ` (${courses.length})` : ''}
               </Link>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {courses.slice(0, 3).map((c) => (
                 <CourseCard key={c.id} course={c} />
               ))}

@@ -70,7 +70,7 @@ export function UsageCard() {
           <p className="text-sm text-studywise-gray-600">No AI usage yet. Create a course or take a test to see it here.</p>
         ) : (
           <>
-            <dl className="grid gap-3 sm:grid-cols-3">
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Period label="Today" t={data.totals.today} />
               <Period label="Last 30 days" t={data.totals.last30Days} />
               <Period label="All time" t={data.totals.allTime} />
@@ -86,7 +86,7 @@ export function UsageCard() {
                     <tr className="border-b border-studywise-gray-200 text-left text-studywise-gray-500">
                       <th scope="col" className="py-2 pr-4 font-medium">Feature</th>
                       <th scope="col" className="py-2 pr-4 text-right font-medium">Requests</th>
-                      <th scope="col" className="py-2 pr-4 text-right font-medium">Tokens in / out</th>
+                      <th scope="col" className="hidden py-2 pr-4 text-right font-medium sm:table-cell">Tokens in / out</th>
                       <th scope="col" className="py-2 text-right font-medium">Cost</th>
                     </tr>
                   </thead>
@@ -98,7 +98,7 @@ export function UsageCard() {
                           {f.failed > 0 && <span className="ml-2 text-xs text-amber-700">{f.failed} failed</span>}
                         </td>
                         <td className="py-2 pr-4 text-right tabular-nums">{f.requests}</td>
-                        <td className="py-2 pr-4 text-right tabular-nums text-studywise-gray-600">
+                        <td className="hidden py-2 pr-4 text-right tabular-nums text-studywise-gray-600 sm:table-cell">
                           {tokens(f.inputTokens)} / {tokens(f.outputTokens)}
                         </td>
                         <td className="py-2 text-right tabular-nums">{usd(f.listCostUsd)}</td>

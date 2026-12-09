@@ -18,6 +18,7 @@ import { CourseCard, CourseCardSkeleton } from '@/components/course/CourseCard';
 import { useCoursesWithProgress, type CourseWithProgress } from '@/hooks/use-courses-with-progress';
 import { useToast } from '@/hooks/use-toast';
 import { ApiService } from '@/services/apiService';
+import { PageHeader } from '@/components/layout/PageHeader';
 
 /** Show the search box once there are enough courses for it to help. */
 const SEARCH_THRESHOLD = 6;
@@ -60,20 +61,20 @@ export default function Library() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold text-studywise-gray-900">Library</h1>
-          {!loading && !error && courses.length > 0 && (
-            <p className="mt-1 text-sm text-studywise-gray-500">
-              {courses.length} {courses.length === 1 ? 'course' : 'courses'}
-            </p>
-          )}
-        </div>
-        <Button onClick={() => setLocation('/dashboard')} className="flex-shrink-0 gap-2">
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          New course
-        </Button>
-      </header>
+      <PageHeader
+        title="Library"
+        description={
+          !loading && !error && courses.length > 0
+            ? `${courses.length} ${courses.length === 1 ? 'course' : 'courses'}`
+            : undefined
+        }
+        actions={
+          <Button onClick={() => setLocation('/dashboard')} className="gap-2">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            New course
+          </Button>
+        }
+      />
 
       {!loading && courses.length >= SEARCH_THRESHOLD && (
         <div className="relative mb-6 max-w-sm">
@@ -90,7 +91,7 @@ export default function Library() {
       )}
 
       {loading ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading courses">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading courses">
           {Array.from({ length: 6 }).map((_, i) => (
             <CourseCardSkeleton key={i} />
           ))}
@@ -116,7 +117,7 @@ export default function Library() {
           No courses match “{query}”.
         </p>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {visible.map((course) => (
             <CourseCard
               key={course.id}
