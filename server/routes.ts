@@ -89,6 +89,8 @@ router.post('/courses/:courseId/retry', authMiddleware, CourseController.retryGe
 router.patch('/courses/:courseId', authMiddleware, CourseController.updateCourse);
 router.get('/courses/:courseId/settings', authMiddleware, CourseController.getCourseSettings);
 router.post('/courses/:courseId/rebuild', authMiddleware, CourseController.rebuild);
+router.post('/courses/:courseId/sources', authMiddleware, CourseController.addSource);
+router.delete('/courses/:courseId/sources/:sourceId', authMiddleware, CourseController.removeSource);
 
 // Module test routes
 router.post('/courses/:courseId/modules/:moduleId/test/generate', authMiddleware, ModuleTestController.generateModuleTest);

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AlertTriangle, FileText, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 import {
   AlertDialog,
@@ -20,6 +20,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { useToast } from '@/hooks/use-toast';
 import { useCourseSettings, type ModuleLength, type RebuildStatus } from '@/lib/queries';
 import { useCourseStore, type Course, type RebuildOutcome } from '../../stores/useCourseStore';
+import { CourseSourcesSection } from './CourseSourcesSection';
 
 const TITLE_MAX = 150;
 const CONTEXT_MAX = 2000;
@@ -53,6 +54,7 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
   const [length, setLength] = useState<ModuleLength>('standard');
   const [saving, setSaving] = useState<'title' | 'context' | null>(null);
   const [confirmRebuild, setConfirmRebuild] = useState(false);
+  const [sourcesBusy, setSourcesBusy] = useState(false);
 
   // Start from the saved values each time the panel opens
   useEffect(() => {
@@ -119,7 +121,7 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
 
   return (
     <>
-      <Sheet open={open} onOpenChange={(next) => !isGenerating && onOpenChange(next)}>
+      <Sheet open={open} onOpenChange={(next) => !isGenerating && !sourcesBusy && onOpenChange(next)}>
         <SheetContent
           side={isMobile ? 'bottom' : 'right'}
           className={isMobile ? 'max-h-[92dvh] overflow-y-auto rounded-t-2xl' : 'w-full overflow-y-auto sm:max-w-md'}
@@ -171,27 +173,24 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
               </div>
             </Section>
 
-            <Section title="Sources" description="The material this course was built from.">
-              {settings.isLoading ? (
-                <p className="text-sm text-studywise-gray-400">Loading…</p>
-              ) : (
-                <ul className="space-y-2">
-                  {(settings.data?.sources ?? [{ filename: course.source_filename, file_type: course.source_file_type, added_at: course.created_at, words: null, characters: null }]).map(
-                    (s, i) => (
-                      <li key={i} className="flex items-start gap-3 rounded-lg border border-studywise-gray-200 px-3 py-2.5">
-                        <FileText className="mt-0.5 h-4 w-4 flex-shrink-0 text-studywise-gray-400" aria-hidden="true" />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-studywise-gray-900">{s.filename || 'Uploaded text'}</p>
-                          <p className="text-xs text-studywise-gray-500">
-                            {s.words ? `${s.words.toLocaleString()} words · ` : ''}
-                            added {formatDate(s.added_at)}
-                          </p>
-                        </div>
-                      </li>
-                    )
-                  )}
-                </ul>
-              )}
+            <Section title="Sources" description="The material this course is built from.">
+              <CourseSourcesSection
+                courseId={course.id}
+                fallbackSource={{
+                  id: null,
+                  filename: course.source_filename ?? null,
+                  file_type: course.source_file_type ?? null,
+                  added_at: course.created_at,
+                  characters: null,
+                  words: null,
+                  modules: null,
+                  results: null,
+                }}
+                settings={settings.data}
+                loading={settings.isLoading}
+                onBusyChange={setSourcesBusy}
+                disabled={isGenerating}
+              />
             </Section>
 
             <Section
@@ -230,7 +229,7 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
                 ))}
               </RadioGroup>
 
-              <Button onClick={() => setConfirmRebuild(true)} disabled={isGenerating || rebuildUnavailable || noneLeft} className="mt-4 w-full gap-2">
+              <Button onClick={() => setConfirmRebuild(true)} disabled={isGenerating || sourcesBusy || rebuildUnavailable || noneLeft} className="mt-4 w-full gap-2">
                 {isGenerating ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
                 {isGenerating ? 'Rebuilding… (about half a minute)' : 'Rebuild course'}
               </Button>

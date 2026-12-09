@@ -65,6 +65,25 @@ export interface RebuildOutcome {
 
 export type GenerationStage = 'reading' | 'ocr' | 'organizing';
 
+export interface SourceProgress {
+  stage: GenerationStage;
+  /** Scanned pages being read by AI */
+  ocr?: IngestProgress | null;
+}
+
+export interface AddSourceOutcome {
+  modulesAdded: number;
+  totalModules: number;
+  /** Pages that couldn't be read, if any */
+  notice: string | null;
+}
+
+export interface RemoveSourceOutcome {
+  modulesRemoved: number;
+  resultsDeleted: number;
+  totalModules: number;
+}
+
 export interface GenerateOptions {
   /** The upload is handwritten notes (uses the handwriting OCR models) */
   handwritten?: boolean;
@@ -108,6 +127,10 @@ interface CourseState {
   updateCourse: (courseId: string, changes: { title?: string; user_context?: string | null }) => Promise<Course>;
   /** Rebuild the modules with the current instructions (deletes the course's test results) */
   rebuildCourse: (courseId: string, moduleLength: ModuleLength) => Promise<RebuildOutcome>;
+  /** Add a file to a course as new modules after the existing ones (scores kept) */
+  addSource: (courseId: string, file: File, options: GenerateOptions, onProgress: (p: SourceProgress) => void) => Promise<AddSourceOutcome>;
+  /** Remove a source and its modules (deletes their module test results) */
+  removeSource: (courseId: string, sourceId: string) => Promise<RemoveSourceOutcome>;
   selectModule: (moduleId: string) => void;
   
   // Computed
@@ -268,6 +291,30 @@ export const useCourseStore = create<CourseState>()(
         }
       },
 
+      addSource: async (courseId, file, options, onProgress) => {
+        onProgress({ stage: 'reading' });
+        const { processed, notice } = await extractFileContent(file, options, {
+          onOcrStart: (ocr) => onProgress({ stage: 'ocr', ocr }),
+          onOcrProgress: (ocr) => onProgress({ stage: 'ocr', ocr }),
+        });
+        onProgress({ stage: 'organizing' });
+        const { course, outcome } = await ApiService.addCourseSource(courseId, {
+          filename: file.name,
+          fileType: getFileType(file.name),
+          content: processed.text,
+          detectedHeadings: processed.headings,
+          headingDetectionMethod: processed.detectionMethod,
+        });
+        await showChanged(courseId, course);
+        return { modulesAdded: outcome.modulesAdded, totalModules: outcome.totalModules, notice };
+      },
+
+      removeSource: async (courseId, sourceId) => {
+        const { course, outcome } = await ApiService.removeCourseSource(courseId, sourceId);
+        await showChanged(courseId, course);
+        return outcome as RemoveSourceOutcome;
+      },
+
       selectModule: (moduleId: string) => {
         const { modules } = get();
         const module = modules.find(m => m.id === moduleId);
@@ -331,6 +378,30 @@ async function showRebuilt(courseId: string, course: Course) {
     // The rebuild itself worked; load the course again normally
     useCourseStore.setState({ isGenerating: false });
     if (onCourse()) void useCourseStore.getState().loadCourse(courseId).catch(() => {});
+  }
+}
+
+/**
+ * Show a course after modules were added or removed. The open module stays
+ * open if it still exists.
+ */
+async function showChanged(courseId: string, course: Course) {
+  applyCourseChange(course);
+  refreshCourse(courseId);
+  try {
+    const modules = await fetchModules(courseId);
+    queryClient.setQueryData<CourseBundle>(queryKeys.course(courseId), { course, modules });
+    const { currentCourse, currentModule } = useCourseStore.getState();
+    if (!currentCourse || currentCourse.id === courseId) {
+      useCourseStore.setState({
+        currentCourse: course,
+        modules,
+        currentModule: modules.find((m) => m.id === currentModule?.id) ?? modules[0] ?? null,
+      });
+    }
+  } catch {
+    // The change itself worked; load the course again normally
+    void useCourseStore.getState().loadCourse(courseId).catch(() => {});
   }
 }
 

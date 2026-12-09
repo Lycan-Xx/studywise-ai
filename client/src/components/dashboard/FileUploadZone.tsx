@@ -3,7 +3,7 @@ import { FileText, Image as ImageIcon, Upload, X } from 'lucide-react';
 import { isImageFile } from '@/utils/pageExtractor';
 import { Button } from '@/components/ui/button';
 
-const ACCEPTED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md', '.jpg', '.jpeg', '.png', '.webp'];
+export const ACCEPTED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md', '.jpg', '.jpeg', '.png', '.webp'];
 const MAX_BYTES = 20 * 1024 * 1024; // 20 MB
 
 interface FileUploadZoneProps {
@@ -15,7 +15,8 @@ interface FileUploadZoneProps {
   disabled?: boolean;
 }
 
-function validate(file: File): string | null {
+/** Why a file can't be used, or null when it can */
+export function validateUpload(file: File): string | null {
   const name = file.name.toLowerCase();
   if (name.endsWith('.doc')) {
     return 'Old Word (.doc) files aren\'t supported. Save it as .docx or PDF and try again.';
@@ -45,7 +46,7 @@ export function FileUploadZone({ file, onFileSelect, onClear, onInvalidFile, onP
   const accept = useCallback(
     (picked: File | undefined) => {
       if (!picked) return;
-      const problem = validate(picked);
+      const problem = validateUpload(picked);
       if (problem) onInvalidFile(problem);
       else onFileSelect(picked);
     },

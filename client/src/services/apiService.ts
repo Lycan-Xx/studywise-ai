@@ -191,6 +191,35 @@ export class ApiService {
     return response.json();
   }
 
+  /** Add material to a course as new modules after the existing ones */
+  static async addCourseSource(
+    courseId: string,
+    data: {
+      filename: string;
+      fileType: 'pdf' | 'docx' | 'txt' | 'md' | 'image';
+      content: string;
+      detectedHeadings?: Array<{ text: string; level: number; position: number }>;
+      headingDetectionMethod?: 'html' | 'markdown' | 'heuristic' | 'none';
+    }
+  ): Promise<any> {
+    const response = await this.post(`/api/courses/${courseId}/sources`, {
+      filename: data.filename,
+      file_type: data.fileType,
+      content: data.content,
+      detected_headings: data.detectedHeadings || [],
+      heading_detection_method: data.headingDetectionMethod || 'none',
+    });
+    if (!response.ok) await this.throwResponseError(response, 'Could not add the material');
+    return response.json();
+  }
+
+  /** Remove a source and its modules. Deletes their module test results (the student confirmed). */
+  static async removeCourseSource(courseId: string, sourceId: string): Promise<any> {
+    const response = await this.delete(`/api/courses/${courseId}/sources/${sourceId}?discard_scores=true`);
+    if (!response.ok) await this.throwResponseError(response, 'Could not remove the source');
+    return response.json();
+  }
+
   // ==================== MODULE TEST ENDPOINTS ====================
 
   /**

@@ -113,6 +113,7 @@ const MIGRATIONS: Array<{ file: string; checks: Array<[string, string]> }> = [
   },
   { file: '20261209090000_course_settings.sql', checks: [['courses', 'module_length'], ['course_rebuilds', 'id']] },
   { file: '20261209100000_rebuild_resets_scores.sql', checks: [['course_rebuilds', 'results_deleted']] },
+  { file: '20261210090000_course_sources.sql', checks: [['course_sources', 'id'], ['modules', 'source_id']] },
 ];
 
 async function checkDatabase(): Promise<CheckResult[]> {
