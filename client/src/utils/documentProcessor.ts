@@ -1,5 +1,10 @@
 // @/utils/documentProcessor.ts
 import * as pdfjsLib from "pdfjs-dist";
+// Import the worker that ships inside the installed pdfjs-dist package. Vite
+// fingerprints and emits it, and its version is always identical to the API —
+// so it can never drift into a "The API version X does not match the Worker
+// version Y" failure the way a hand-copied public/ worker can.
+import pdfWorkerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 // ─── Heading detection types ───────────────────────────────────────────────────
 
@@ -26,44 +31,32 @@ export interface ProcessedDocument {
   detectionMethod: 'html' | 'markdown' | 'heuristic' | 'none';
 }
 
-// Configure PDF.js worker with optimized hybrid approach
-const LOCAL_URL = '/pdf.worker.min.mjs';
+// Configure the PDF.js worker. Primary source is the worker bundled with the
+// installed pdfjs-dist (version-matched, served from our own origin, no
+// external dependency). The CDN is only a last-resort fallback.
+const CDN_URL = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
 
-// CRITICAL: Prefer using runtime pdfjs-dist version when available
-// Mismatch between API and Worker versions causes: "The API version X does not match the Worker version Y"
-const RUNTIME_PDFJS_VERSION = (pdfjsLib && (pdfjsLib as any).version) ? (pdfjsLib as any).version : '5.4.54';
-const RELIABLE_CDN_VERSION = RUNTIME_PDFJS_VERSION;
-const CDN_URL = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${RELIABLE_CDN_VERSION}/pdf.worker.min.js`;
-
-// For optimal performance and reliability:
-// - Use CDN in production for better caching and performance
-// - Use local in development for consistency and offline work
-
-// Check if we're in development mode (Vite-specific)
-// Direct reference (no ?.) so Vite replaces just this value, not the whole env object
-const isDevelopment = import.meta.env.MODE === 'development';
-
-if (isDevelopment) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = LOCAL_URL;
-  console.log('PDF.js worker configured for development (local):', LOCAL_URL);
-} else {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = CDN_URL;
-  console.log('PDF.js worker configured for production (CDN):', CDN_URL);
-  console.log('Local fallback available at:', LOCAL_URL);
-}
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerSrc;
+console.log('PDF.js worker configured (bundled, version-matched):', pdfWorkerSrc);
+console.log('PDF.js worker fallback (CDN):', CDN_URL);
 
 /**
- * Load a PDF with PDF.js. If the configured worker fails (e.g. CDN worker
- * version mismatch), retry once with the bundled local worker.
+ * Load a PDF with PDF.js. If the bundled worker fails, retry once with the CDN
+ * worker, then always restore the bundled worker so a single transient failure
+ * can't pin the whole session to the (less reliable) CDN.
  */
 export async function loadPdfDocument(data: ArrayBuffer): Promise<pdfjsLib.PDFDocumentProxy> {
   try {
     // PDF.js may detach the buffer it's given; keep the original for the retry
     return await pdfjsLib.getDocument({ data: data.slice(0) }).promise;
   } catch (e) {
-    console.warn('PDF.js initial load error, retrying with the local worker…', e);
-    pdfjsLib.GlobalWorkerOptions.workerSrc = LOCAL_URL;
-    return await pdfjsLib.getDocument({ data: data.slice(0) }).promise;
+    console.warn('PDF.js bundled worker load error, retrying with CDN worker…', e);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = CDN_URL;
+    try {
+      return await pdfjsLib.getDocument({ data: data.slice(0) }).promise;
+    } finally {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerSrc;
+    }
   }
 }
 
