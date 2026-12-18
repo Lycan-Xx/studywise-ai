@@ -119,6 +119,8 @@ export class ApiService {
     fileType: 'pdf' | 'docx' | 'txt' | 'md' | 'image';
     detectedHeadings?: Array<{ text: string; level: number; position: number }>;
     headingDetectionMethod?: 'html' | 'markdown' | 'heuristic' | 'none';
+    /** 'past_paper' builds AI study notes from the paper's topics and saves its exam pattern */
+    sourceKind?: 'notes' | 'past_paper';
   }): Promise<any> {
     const payload = {
       filename: data.filename,
@@ -128,6 +130,7 @@ export class ApiService {
       // Structural hints — server uses these to anchor module boundaries
       detected_headings: data.detectedHeadings || [],
       heading_detection_method: data.headingDetectionMethod || 'none',
+      source_kind: data.sourceKind || 'notes',
     };
     const response = await this.post('/api/courses/generate', payload);
     if (!response.ok) throw new Error('Failed to generate course');
@@ -200,6 +203,7 @@ export class ApiService {
       content: string;
       detectedHeadings?: Array<{ text: string; level: number; position: number }>;
       headingDetectionMethod?: 'html' | 'markdown' | 'heuristic' | 'none';
+      sourceKind?: 'notes' | 'past_paper';
     }
   ): Promise<any> {
     const response = await this.post(`/api/courses/${courseId}/sources`, {
@@ -208,6 +212,7 @@ export class ApiService {
       content: data.content,
       detected_headings: data.detectedHeadings || [],
       heading_detection_method: data.headingDetectionMethod || 'none',
+      source_kind: data.sourceKind || 'notes',
     });
     if (!response.ok) await this.throwResponseError(response, 'Could not add the material');
     return response.json();

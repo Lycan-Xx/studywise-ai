@@ -16,6 +16,38 @@ import {
   type ModuleLength,
 } from "./moduleSplitter.js";
 
+export type PatternQuestionType = "multiple-choice" | "true-false";
+
+export interface ExamPatternSection {
+  name: string;
+  /** Only the two question types the app can grade */
+  questionType: PatternQuestionType;
+  count: number;
+  marksEach?: number;
+  instruction?: string;
+  styleExample?: string;
+}
+
+export interface ExamPatternTopic {
+  name: string;
+  weight?: number;
+}
+
+/** The structure of a past exam paper, used to shape new tests. */
+export interface ExamPattern {
+  totalQuestions: number;
+  totalMarks?: number;
+  durationMinutes?: number;
+  sections: ExamPatternSection[];
+  difficultyMix?: { easy?: number; medium?: number; hard?: number };
+  topics: ExamPatternTopic[];
+  /** Verbatim question stems from the paper, so new tests never repeat them */
+  originalQuestions: string[];
+  styleNotes?: string;
+  /** The course modules were written by the AI from the paper's topics */
+  generatedNotes?: boolean;
+}
+
 interface GenerateQuestionsOptions {
   content: string;
   difficulty: "easy" | "medium" | "hard";
@@ -25,6 +57,12 @@ interface GenerateQuestionsOptions {
   focus?: string;
   /** The student's notes about the course (exam format, what the lecturer stresses) */
   instructions?: string | null;
+  /** A past paper's structure to imitate (fresh questions, never copies) */
+  pattern?: ExamPattern | null;
+  /** 'structure' (default) follows the paper's exact sections (exams); 'style' only its phrasing/types (module quizzes) */
+  patternMode?: "structure" | "style";
+  /** Original question texts the generated questions must not repeat */
+  avoidQuestions?: string[];
 }
 
 interface GeneratedQuestion {
@@ -822,6 +860,7 @@ class MultiProviderAIService {
   }
 
   private buildPrompt(options: GenerateQuestionsOptions): string {
+    if (options.pattern) return this.buildPatternPrompt(options);
     const { content, difficulty, questionCount, questionTypes, focus } = options;
     const instructions = options.instructions?.trim().slice(0, 2000);
 
@@ -888,6 +927,98 @@ ${
 }
 
 Generate ${questionCount} questions now:`;
+  }
+
+  /**
+   * Prompt for a test shaped by a past paper: the paper supplies structure,
+   * types and phrasing style; the content supplies the facts. Original paper
+   * questions are listed so the model changes them instead of repeating them.
+   */
+  private buildPatternPrompt(options: GenerateQuestionsOptions): string {
+    const { content, difficulty, questionCount, questionTypes, focus, pattern } = options;
+    const instructions = options.instructions?.trim().slice(0, 2000);
+    const MAX_CONTENT = 80_000;
+    const optimizedContent = content.length > MAX_CONTENT
+      ? content.substring(0, MAX_CONTENT) + "\n\n[Content truncated — focus on the above section]"
+      : content;
+
+    const mode = options.patternMode ?? "structure";
+    const sections = pattern?.sections ?? [];
+    const structureTotal = sections.reduce((n, s) => n + (s.count || 0), 0);
+    const targetCount =
+      mode === "structure" && structureTotal > 0 ? structureTotal : questionCount;
+
+    const sectionLines = sections
+      .map((s, i) => {
+        const marks = s.marksEach != null ? ` (${s.marksEach} mark${s.marksEach === 1 ? "" : "s"} each)` : "";
+        const rule = s.instruction ? ` — ${s.instruction}` : "";
+        const example = s.styleExample ? ` Example style: ${s.styleExample}` : "";
+        return `${i + 1}. "${s.name}": ${s.count} × ${s.questionType}${marks}${rule}${example}`;
+      })
+      .join("\n");
+
+    const mix = pattern?.difficultyMix;
+    const mixLine = mix
+      ? `- Difficulty mix in the paper: easy ${Math.round((mix.easy ?? 0) * 100)}%, medium ${Math.round((mix.medium ?? 0) * 100)}%, hard ${Math.round((mix.hard ?? 0) * 100)}%`
+      : "";
+
+    const avoid = [
+      ...(pattern?.originalQuestions ?? []),
+      ...(options.avoidQuestions ?? []),
+    ]
+      .map((q) => (typeof q === "string" ? q.replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .slice(0, 80);
+
+    const exampleQuestion = {
+      id: "q1",
+      type: "multiple-choice",
+      question: "Which statement best describes ...?",
+      options: ["...", "...", "...", "..."],
+      correctAnswer: "...",
+      explanation: "...",
+      difficulty,
+      points: difficulty === "easy" ? 1 : difficulty === "medium" ? 2 : 3,
+      sourceText: "Exact sentence from the source content supporting the answer.",
+    };
+
+    return `You are a teacher writing a NEW test that follows the format and style of a past exam paper, with fresh questions.
+
+SOURCE CONTENT — the new questions must test only this material:
+${optimizedContent}
+
+PAST PAPER PATTERN — imitate this structure and style; never copy its questions:
+- Style notes: ${pattern?.styleNotes || "none"}
+${mixLine}
+- Sections:
+${sectionLines || "(no sections extracted)"}
+
+REQUIREMENTS:
+- Write exactly ${targetCount} NEW questions of these types only: ${questionTypes.join(", ")}.
+- ${
+      mode === "structure"
+        ? "Follow the paper's section structure, per-section counts and order as closely as possible."
+        : "Follow the paper's question types, phrasing style and difficulty feel."
+    }
+- Change scenarios, numbers, names and specifics. Do NOT reuse, copy or lightly reword any original paper question listed below — even when testing the same fact, ask it from a different angle or scenario, and never reuse a question stem's distinctive wording.
+- Each question must be directly answerable from the SOURCE CONTENT above.
+- Include exact source text that supports each answer.
+- Do NOT hallucinate facts — only use information present in the content above.
+${focus ? `- Focus areas: ${focus}` : ""}
+${instructions ? `- The student's notes about this course: ${instructions}` : ""}
+
+ORIGINAL PAPER QUESTIONS TO AVOID:
+${avoid.length ? avoid.map((q, i) => `${i + 1}. ${q}`).join("\n") : "(none)"}
+
+RESPONSE FORMAT — Return valid JSON only (no markdown, no preamble):
+{
+  "questions": [
+    ${JSON.stringify(exampleQuestion, null, 2)}
+  ]
+}
+
+IMPORTANT: Every question's "type" must be "multiple-choice" or "true-false" only.
+Generate exactly ${targetCount} questions now:`;
   }
 
   private parseAIResponse(text: string): any {
@@ -1045,6 +1176,248 @@ Generate ${questionCount} questions now:`;
   }
 
   /**
+   * Read the structure of a past exam paper: sections, per-section question
+   * types and counts, topics, and the original question stems (so new tests
+   * can avoid repeating them). Throws if no provider returns usable JSON.
+   */
+  async extractExamPattern(content: string, subjectHint?: string): Promise<ExamPattern> {
+    const MAX_INPUT = 80_000;
+    const paper = content.length > MAX_INPUT ? content.slice(0, MAX_INPUT) : content;
+
+    const prompt = `Analyse this past exam paper and describe its structure so a NEW test can imitate the format without copying the questions.
+
+${subjectHint ? `File/subject: ${subjectHint}\n` : ""}PAST PAPER:
+${paper}
+
+Return valid JSON only (no markdown, no preamble) with exactly this shape:
+{
+  "totalQuestions": 0,
+  "totalMarks": 0,
+  "durationMinutes": 0,
+  "sections": [
+    {
+      "name": "Section A",
+      "questionType": "multiple-choice",
+      "count": 0,
+      "marksEach": 1,
+      "instruction": "the section's rubric/instruction",
+      "styleExample": "one short example of how its questions are phrased"
+    }
+  ],
+  "difficultyMix": { "easy": 0.4, "medium": 0.4, "hard": 0.2 },
+  "topics": [ { "name": "topic name", "weight": 1 } ],
+  "originalQuestions": ["the full text of each question, verbatim"],
+  "styleNotes": "phrasing style, notable constraints, formatting"
+}
+
+Rules:
+- Infer sections from the paper's own headings and instructions.
+- "questionType" must be "multiple-choice" or "true-false" (the app grades only these); treat short-answer or essay sections as "multiple-choice" and note it in styleNotes.
+- "topics": the subject topics the questions test, most important first.
+- "originalQuestions": transcribe each question stem exactly, up to 200.
+- "difficultyMix": fractions that sum to 1.
+- "totalQuestions": the total number of questions in the paper.
+- "totalMarks": the sum of marks for all questions in the paper, even when the paper says to answer only some of them.
+- "marksEach": marks for one question in that section; if questions have uneven marks, give the average and mention the range in styleNotes.
+- "count": number of top-level questions in the section.`;
+
+    const raw = await this.completeJson<any>(prompt, 2);
+    return this.normaliseExamPattern(raw, subjectHint);
+  }
+
+  /** Coerce whatever the model returned into a safe, predictable pattern. */
+  private normaliseExamPattern(raw: any, _subjectHint?: string): ExamPattern {
+    const rawSections = Array.isArray(raw?.sections) ? raw.sections : [];
+    const sections: ExamPatternSection[] = [];
+    for (const s of rawSections) {
+      if (!s || typeof s !== "object") continue;
+      const name =
+        typeof s.name === "string" && s.name.trim() ? s.name.trim().slice(0, 80) : `Section ${sections.length + 1}`;
+      const count = Math.max(1, Math.min(200, Math.round(Number(s.count ?? s.questions ?? 1)) || 1));
+      const marksValue = s.marksEach ?? s.marks_each ?? s.marks;
+      const marksEach = Number.isFinite(Number(marksValue)) ? Math.max(0, Number(marksValue)) : undefined;
+      const instruction =
+        typeof s.instruction === "string" ? s.instruction.trim().slice(0, 300) : undefined;
+      const styleExample =
+        typeof s.styleExample === "string"
+          ? s.styleExample.trim().slice(0, 400)
+          : typeof s.style_example === "string"
+          ? s.style_example.trim().slice(0, 400)
+          : undefined;
+      sections.push({
+        name,
+        questionType: this.patternQuestionType(s.questionType ?? s.type ?? s.question_type),
+        count,
+        marksEach,
+        instruction,
+        styleExample,
+      });
+    }
+    if (sections.length === 0) {
+      sections.push({ name: "Questions", questionType: "multiple-choice", count: 10 });
+    }
+    const totalQuestions = sections.reduce((n, s) => n + s.count, 0);
+
+    const topics: ExamPatternTopic[] = [];
+    const seen = new Set<string>();
+    const rawTopics = Array.isArray(raw?.topics) ? raw.topics : [];
+    for (const t of rawTopics) {
+      const name = typeof t === "string" ? t : typeof t?.name === "string" ? t.name : "";
+      const clean = name.replace(/\s+/g, " ").trim().slice(0, 120);
+      if (!clean || seen.has(clean.toLowerCase())) continue;
+      seen.add(clean.toLowerCase());
+      const weightValue = (t as any)?.weight;
+      const weight = Number.isFinite(Number(weightValue)) ? Math.max(0, Number(weightValue)) : undefined;
+      topics.push({ name: clean, weight });
+    }
+    if (topics.length === 0) {
+      for (const s of sections) {
+        if (!seen.has(s.name.toLowerCase())) {
+          seen.add(s.name.toLowerCase());
+          topics.push({ name: s.name });
+        }
+      }
+    }
+
+    const rawOriginals = Array.isArray(raw?.originalQuestions)
+      ? raw.originalQuestions
+      : Array.isArray(raw?.original_questions)
+      ? raw.original_questions
+      : [];
+    const originalQuestions: string[] = [];
+    for (const q of rawOriginals) {
+      if (typeof q !== "string") continue;
+      const clean = q.replace(/\s+/g, " ").trim().slice(0, 600);
+      if (clean.length >= 8) originalQuestions.push(clean);
+      if (originalQuestions.length >= 200) break;
+    }
+
+    const dm = raw?.difficultyMix ?? raw?.difficulty_mix;
+    const fraction = (v: any) =>
+      Number.isFinite(Number(v)) ? Math.max(0, Math.min(1, Number(v))) : undefined;
+    const difficultyMix =
+      dm && typeof dm === "object"
+        ? { easy: fraction(dm.easy), medium: fraction(dm.medium), hard: fraction(dm.hard) }
+        : undefined;
+
+    const totalMarksValue = raw?.totalMarks ?? raw?.total_marks;
+    const totalMarks = Number.isFinite(Number(totalMarksValue)) ? Math.max(0, Number(totalMarksValue)) : undefined;
+    const durationValue = raw?.durationMinutes ?? raw?.duration_minutes;
+    const durationMinutes = Number.isFinite(Number(durationValue)) ? Math.max(0, Number(durationValue)) : undefined;
+    const styleNotesValue = raw?.styleNotes ?? raw?.style_notes;
+
+    return {
+      totalQuestions,
+      totalMarks,
+      durationMinutes,
+      sections,
+      difficultyMix,
+      topics,
+      originalQuestions,
+      styleNotes: typeof styleNotesValue === "string" ? styleNotesValue.trim().slice(0, 1000) : undefined,
+      generatedNotes: true,
+    };
+  }
+
+  private patternQuestionType(value: unknown): PatternQuestionType {
+    const v = String(value ?? "").toLowerCase().replace(/[_\s]+/g, "-");
+    if (v.includes("true") || v === "tf" || v.includes("boolean")) return "true-false";
+    return "multiple-choice";
+  }
+
+  /**
+   * Write study notes for one topic inferred from a past paper. A question
+   * paper has no explanations, so the notes come from general subject
+   * knowledge; callers label them as AI-written.
+   */
+  async generateStudyNotes(options: {
+    topic: string;
+    paperExcerpts?: string[];
+    context?: string;
+    subject?: string;
+  }): Promise<string> {
+    const excerpts = (options.paperExcerpts ?? [])
+      .map((e) => (typeof e === "string" ? e.replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .slice(0, 12)
+      .map((e, i) => `${i + 1}. ${e}`)
+      .join("\n");
+
+    const prompt = `Write concise, accurate study notes for a student revising for an exam.
+
+Topic: ${options.topic}
+${options.subject ? `Course/file: ${options.subject}` : ""}
+${options.context ? `Student's notes about the course: ${options.context}` : ""}
+
+${
+      excerpts
+        ? `The topic was inferred from these questions in a past paper (do not turn them into a question list):\n${excerpts}\n`
+        : ""
+    }
+Write clear Markdown, about 600–900 words:
+- A short overview of the topic.
+- The key concepts, definitions and formulas (use a table where it helps).
+- Worked examples or short illustrations where useful.
+- Common exam mistakes to avoid.
+
+Use accurate general subject knowledge. Do not invent citations or references. Do not mention the past paper or these instructions. Do not write an exam question list.
+
+Return a JSON object only: {"notes": "<the complete Markdown notes string>"}. No preamble, no code fences.`;
+
+    const text = await this.executeWithFailover(prompt);
+    return this.extractNotesMarkdown(text);
+  }
+
+  /**
+   * Some providers force JSON mode, so notes may arrive either as raw Markdown
+   * or as {"notes": "..."} / {"notes": [{section, content}]}.
+   */
+  private extractNotesMarkdown(text: string): string {
+    const raw = text
+      .trim()
+      .replace(/^```(?:json|markdown|md)?\s*\n?/i, "")
+      .replace(/\n?```$/, "")
+      .trim();
+    if (raw.startsWith("{") || raw.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(raw);
+        const value = Array.isArray(parsed)
+          ? parsed
+          : parsed?.notes ?? parsed?.markdown ?? parsed?.content ?? parsed?.text ?? parsed?.data?.notes;
+        if (typeof value === "string") return this.cleanMarkdown(value);
+        if (Array.isArray(value)) {
+          const parts = value
+            .map((item: any) => {
+              if (typeof item === "string") return item.trim();
+              if (!item || typeof item !== "object") return "";
+              const section = [item.section, item.title, item.heading].find(
+                (v) => typeof v === "string" && v.trim()
+              );
+              const content = [item.content, item.body, item.text, item.markdown].find(
+                (v) => typeof v === "string" && v.trim()
+              );
+              if (!content) return "";
+              return `${section ? `## ${section.trim()}\n\n` : ""}${content.trim()}`;
+            })
+            .filter(Boolean);
+          if (parts.length) return parts.join("\n\n").trim();
+        }
+      } catch {
+        // Not valid JSON — fall through and treat as raw Markdown.
+      }
+    }
+    return this.cleanMarkdown(raw);
+  }
+
+  private cleanMarkdown(text: string): string {
+    return text
+      .trim()
+      .replace(/^```(?:markdown|md)?\s*\n?/i, "")
+      .replace(/\n?```$/, "")
+      .trim();
+  }
+
+  /**
    * Split a document into study modules.
    *
    * The split itself is deterministic (see moduleSplitter.ts): every character
@@ -1149,7 +1522,13 @@ The "titles" array must contain exactly ${contents.length} string(s), in order.`
     //       and wasted an API call for identical content.
     // MD5 of the full string is fast (<1 ms even for 200 K chars) and fixes both.
     const contentHash = createHash("md5").update(options.content).digest("hex");
-    const input = `${contentHash}-${options.difficulty}-${options.questionCount}-${options.questionTypes.join(",")}-${options.instructions ?? ""}`;
+    const patternKey = options.pattern
+      ? createHash("md5").update(JSON.stringify(options.pattern)).digest("hex")
+      : "";
+    const avoidKey = options.avoidQuestions?.length
+      ? createHash("md5").update(options.avoidQuestions.join("\n")).digest("hex")
+      : "";
+    const input = `${contentHash}-${options.difficulty}-${options.questionCount}-${options.questionTypes.join(",")}-${options.instructions ?? ""}-${options.patternMode ?? ""}-${patternKey}-${avoidKey}`;
     return createHash("md5").update(input).digest("hex");
   }
 

@@ -217,6 +217,19 @@ export default function CourseView() {
             </div>
           </div>
         )}
+        {currentCourse!.exam_pattern && (
+          <div className="border-b border-blue-200 bg-blue-50 px-5 py-3">
+            <div className="mx-auto max-w-3xl">
+              <p className="flex items-start gap-2 text-sm text-blue-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                <span>
+                  This course was built from a past question paper. Its study notes are AI-written from the paper's
+                  topics, and your tests follow the paper's format with new questions. Check facts against your textbook.
+                </span>
+              </p>
+            </div>
+          </div>
+        )}
 
         <ModuleContent
           module={current}

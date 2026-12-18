@@ -18,6 +18,8 @@ import { aiService } from './AIService.js';
 import { formatCourse } from './formatting/ModuleFormatter.js';
 import { isModuleLength, type ModuleLength } from './moduleSplitter.js';
 import { RebuildError, rebuildStatus } from './CourseRebuild.js';
+import { buildPastPaperModules, mergePatterns, saveExamPattern } from './PastPaper.js';
+import type { ExamPattern } from './AIService.js';
 
 const log = createLogger('sources');
 
@@ -119,6 +121,7 @@ export interface NewSource {
   content: string;
   detected_headings: unknown[];
   heading_detection_method: string;
+  kind: 'notes' | 'past_paper';
 }
 
 /** Checks an upload's fields; returns the problem in words, or the cleaned source */
@@ -130,7 +133,9 @@ export function readNewSource(body: any): NewSource | string {
   const fileType = FILE_TYPES.includes(body?.file_type) ? body.file_type : 'txt';
   const method = HEADING_METHODS.includes(body?.heading_detection_method) ? body.heading_detection_method : 'none';
   const headings = Array.isArray(body?.detected_headings) ? body.detected_headings.slice(0, 2000) : [];
-  return { filename, file_type: fileType, content, detected_headings: headings, heading_detection_method: method };
+  const kind: NewSource['kind'] =
+    (body?.source_kind ?? body?.kind) === 'past_paper' ? 'past_paper' : 'notes';
+  return { filename, file_type: fileType, content, detected_headings: headings, heading_detection_method: method, kind };
 }
 
 export interface AddOutcome {
@@ -142,7 +147,7 @@ export interface AddOutcome {
 export async function addSource(courseId: string, userId: string, source: NewSource): Promise<AddOutcome> {
   const { data: course, error: courseError } = await supabase
     .from('courses')
-    .select('id, user_context, module_length')
+    .select('id, user_context, module_length, exam_pattern')
     .eq('id', courseId)
     .eq('user_id', userId)
     .maybeSingle();
@@ -163,14 +168,29 @@ export async function addSource(courseId: string, userId: string, source: NewSou
   if (status?.running) throw new RebuildError('This course is being rebuilt. Try again in a minute.', 409);
 
   const moduleLength: ModuleLength = isModuleLength(course.module_length) ? course.module_length : 'standard';
-  const parts = await aiService.parseContentIntoModules({
-    content: source.content,
-    context: course.user_context?.trim() || undefined,
-    courseId,
-    detectedHeadings: source.detected_headings as any,
-    headingDetectionMethod: source.heading_detection_method as any,
-    moduleLength,
-  });
+  let parts: Array<Awaited<ReturnType<typeof aiService.parseContentIntoModules>>[number]>;
+  let pattern: ExamPattern | null = null;
+
+  if (source.kind === 'past_paper') {
+    // A past paper is a pattern + topics, not study text: write notes per topic
+    const paper = await buildPastPaperModules({
+      courseId,
+      content: source.content,
+      filename: source.filename,
+      context: course.user_context,
+    });
+    pattern = mergePatterns(course.exam_pattern as ExamPattern | null, paper.pattern);
+    parts = paper.modules;
+  } else {
+    parts = await aiService.parseContentIntoModules({
+      content: source.content,
+      context: course.user_context?.trim() || undefined,
+      courseId,
+      detectedHeadings: source.detected_headings as any,
+      headingDetectionMethod: source.heading_detection_method as any,
+      moduleLength,
+    });
+  }
 
   const { data, error } = await supabase.rpc('add_course_source', {
     p_course_id: courseId,
@@ -188,6 +208,7 @@ export async function addSource(courseId: string, userId: string, source: NewSou
   if (isMissing(error)) throw SOURCES_MIGRATION_NEEDED;
   if (error?.code === 'P0002') throw new RebuildError(`A course can have up to ${MAX_SOURCES} sources.`, 409);
   if (error) throw error;
+  if (pattern) await saveExamPattern(courseId, pattern);
 
   const outcome: AddOutcome = {
     sourceId: (data as any).source_id,
@@ -251,7 +272,7 @@ export async function sourcesForRebuild(courseId: string) {
   await ensureSources(courseId);
   const { data, error } = await supabase
     .from('course_sources')
-    .select('id, content, detected_headings, heading_detection_method')
+    .select('id, content, detected_headings, heading_detection_method, kind')
     .eq('course_id', courseId)
     .order('position');
   if (error) throw error;

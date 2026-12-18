@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { supabase } from '../lib/supabase';
-import { aiService, AIUnavailableError } from '../services/AIService';
+import { aiService, AIUnavailableError, type ExamPattern } from '../services/AIService';
 import { analyseTest } from '../services/analysis/TestAnalysis.js';
 
 export class ModuleTestController {
@@ -34,7 +34,7 @@ export class ModuleTestController {
       // Verify course ownership before accessing module
       const { data: course, error: courseError } = await supabase
         .from('courses')
-        .select('id, user_context')
+        .select('id, user_context, exam_pattern')
         .eq('id', courseId)
         .eq('user_id', userId)
         .single();
@@ -61,7 +61,14 @@ export class ModuleTestController {
       console.log(`✅ Module found: ${module.title}. Parsing preferences...`);
 
       // Generate questions using AI
-      const questionTypes = preferences.default_question_type === 'mixed' 
+      const pattern = (course.exam_pattern ?? null) as ExamPattern | null;
+      // A past paper's type mix wins; otherwise follow the student's preference
+      const patternTypes = pattern
+        ? Array.from(new Set(pattern.sections.map((s) => s.questionType)))
+        : [];
+      const questionTypes = patternTypes.length
+        ? patternTypes
+        : preferences.default_question_type === 'mixed'
         ? ['multiple-choice', 'true-false']
         : preferences.default_question_type === 'mcq'
         ? ['multiple-choice']
@@ -73,6 +80,10 @@ export class ModuleTestController {
         questionCount: preferences.default_questions_per_module,
         questionTypes,
         instructions: course.user_context,
+        // For a module quiz the pattern shapes style and types, not the whole-exam structure
+        pattern,
+        patternMode: 'style',
+        avoidQuestions: pattern?.originalQuestions ?? [],
       });
 
       // Create test record
@@ -182,7 +193,7 @@ export class ModuleTestController {
       // Get course metadata (no longer need source_content — we sample per module instead)
       const { data: course } = await supabase
         .from('courses')
-        .select('id, title, user_context')
+        .select('id, title, user_context, exam_pattern')
         .eq('id', courseId)
         .eq('user_id', userId)
         .single();
@@ -201,10 +212,13 @@ export class ModuleTestController {
       //
       // New approach: fetch all modules → generate ceil(20 / N) questions per module in
       // parallel → shuffle → trim to 20. This guarantees proportional coverage at lower cost.
+      // When the course has a past-paper pattern, the paper's structure takes priority
+      // and one pattern-guided call covers the combined modules instead.
 
       const EXAM_TOTAL = 20;
+      const pattern = (course.exam_pattern ?? null) as ExamPattern | null;
 
-      const questionTypes = preferences.default_question_type === 'mixed'
+      const preferenceTypes = preferences.default_question_type === 'mixed'
         ? ['multiple-choice', 'true-false']
         : preferences.default_question_type === 'mcq'
         ? ['multiple-choice']
@@ -220,46 +234,76 @@ export class ModuleTestController {
         return res.status(404).json({ message: 'No modules found for this course' });
       }
 
-      const questionsPerModule = Math.ceil(EXAM_TOTAL / modules.length);
+      let examQuestions: any[];
 
-      console.log(
-        `📝 Exam generation: ${modules.length} modules × ~${questionsPerModule} questions each → trim to ${EXAM_TOTAL}`
-      );
+      if (pattern) {
+        // Follow the paper's exact section structure, types and counts, using
+        // the whole course's material as the source of fresh questions.
+        const totalFromPattern =
+          pattern.totalQuestions > 0 ? Math.min(Math.max(pattern.totalQuestions, 1), 60) : EXAM_TOTAL;
+        const patternTypes = Array.from(new Set(pattern.sections.map((s) => s.questionType)));
+        const questionTypes = patternTypes.length ? patternTypes : preferenceTypes;
+        const combined = modules.map((m) => `## ${m.title}\n${m.content}`).join('\n\n');
 
-      // Run all module question-generation calls in parallel to keep latency low
-      const perModuleResults = await Promise.allSettled(
-        modules.map((mod) =>
-          aiService.generateQuestions({
-            content: mod.content,
-            difficulty: preferences.default_difficulty,
-            questionCount: questionsPerModule,
-            questionTypes,
-            subject: mod.title, // scopes the AI to the module's topic
-            instructions: course.user_context,
-          })
-        )
-      );
+        console.log(
+          `📝 Pattern-guided exam: ${totalFromPattern} questions in ${pattern.sections.length} section(s) ` +
+            `from ${modules.length} module(s)`
+        );
 
-      // Collect all questions; log any per-module failures but don't abort the whole exam
-      const allQuestions: any[] = [];
-      perModuleResults.forEach((result, idx) => {
-        if (result.status === 'fulfilled') {
-          allQuestions.push(...result.value.questions);
-        } else {
-          console.warn(`⚠️  Module ${modules[idx].title} question generation failed:`, result.reason);
-        }
-      });
+        const response = await aiService.generateQuestions({
+          content: combined,
+          difficulty: preferences.default_difficulty,
+          questionCount: totalFromPattern,
+          questionTypes,
+          subject: course.title,
+          instructions: course.user_context,
+          pattern,
+          patternMode: 'structure',
+          avoidQuestions: pattern.originalQuestions,
+        });
+        examQuestions = response.questions;
+      } else {
+        const questionsPerModule = Math.ceil(EXAM_TOTAL / modules.length);
 
-      if (allQuestions.length === 0) {
+        console.log(
+          `📝 Exam generation: ${modules.length} modules × ~${questionsPerModule} questions each → trim to ${EXAM_TOTAL}`
+        );
+
+        // Run all module question-generation calls in parallel to keep latency low
+        const perModuleResults = await Promise.allSettled(
+          modules.map((mod) =>
+            aiService.generateQuestions({
+              content: mod.content,
+              difficulty: preferences.default_difficulty,
+              questionCount: questionsPerModule,
+              questionTypes: preferenceTypes,
+              subject: mod.title, // scopes the AI to the module's topic
+              instructions: course.user_context,
+            })
+          )
+        );
+
+        // Collect all questions; log any per-module failures but don't abort the whole exam
+        const allQuestions: any[] = [];
+        perModuleResults.forEach((result, idx) => {
+          if (result.status === 'fulfilled') {
+            allQuestions.push(...result.value.questions);
+          } else {
+            console.warn(`⚠️  Module ${modules[idx].title} question generation failed:`, result.reason);
+          }
+        });
+
+        // Shuffle for variety then cap to EXAM_TOTAL
+        examQuestions = allQuestions.sort(() => Math.random() - 0.5).slice(0, EXAM_TOTAL);
+      }
+
+      if (examQuestions.length === 0) {
         throw new AIUnavailableError(
           'The AI service is temporarily unavailable, so the exam could not be generated. Please try again in a minute.'
         );
       }
 
-      // Shuffle for variety then cap to EXAM_TOTAL
-      const shuffled = allQuestions.sort(() => Math.random() - 0.5).slice(0, EXAM_TOTAL);
-
-      const aiResponse = { questions: shuffled };
+      const aiResponse = { questions: examQuestions };
 
       // Create test record
       const { data: test, error: testError } = await supabase

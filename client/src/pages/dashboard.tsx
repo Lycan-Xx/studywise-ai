@@ -40,6 +40,7 @@ export default function Dashboard() {
   const [context, setContext] = useState('');
   const [showContext, setShowContext] = useState(false);
   const [handwritten, setHandwritten] = useState(false);
+  const [pastPaper, setPastPaper] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ open: boolean; loading: boolean; text: string }>({
     open: false,
@@ -56,6 +57,7 @@ export default function Dashboard() {
   const handleFileSelect = (file: File) => {
     setSelectedFile(file);
     setHandwritten(false);
+    setPastPaper(false);
     setError(null);
     setGenerationError(null);
   };
@@ -98,7 +100,7 @@ export default function Dashboard() {
     if (!selectedFile) return;
     setError(null);
     try {
-      const course = await generateCourse(selectedFile, context.trim() || undefined, { handwritten });
+      const course = await generateCourse(selectedFile, context.trim() || undefined, { handwritten, pastPaper });
       const notice = useCourseStore.getState().generationNotice;
       if (notice) {
         toast({ title: 'Course created, with a note', description: notice });
@@ -143,6 +145,24 @@ export default function Dashboard() {
               <span className="font-medium text-studywise-gray-900">These are handwritten notes</span>
               <span className="block text-studywise-gray-500">
                 Reads handwriting more carefully. Typed or scanned handouts don't need this.
+              </span>
+            </span>
+          </label>
+        )}
+
+        {selectedFile && (
+          <label className="flex items-start gap-3 rounded-xl border border-studywise-gray-200 bg-white px-4 py-3 text-sm">
+            <Checkbox
+              checked={pastPaper}
+              onCheckedChange={(checked) => setPastPaper(checked === true)}
+              disabled={isGenerating}
+              className="mt-0.5"
+            />
+            <span>
+              <span className="font-medium text-studywise-gray-900">This is a past question paper</span>
+              <span className="block text-studywise-gray-500">
+                We'll write study notes from its topics and copy its exam format in your tests. The notes are
+                AI-generated, so check facts against your textbook.
               </span>
             </span>
           </label>

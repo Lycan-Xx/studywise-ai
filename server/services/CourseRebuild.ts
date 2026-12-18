@@ -20,9 +20,10 @@
 import { randomUUID } from 'node:crypto';
 import { supabase } from '../lib/supabase.js';
 import { createLogger } from '../lib/logger.js';
-import { aiService } from './AIService.js';
+import { aiService, type ExamPattern } from './AIService.js';
 import { formatCourse } from './formatting/ModuleFormatter.js';
 import type { ModuleLength } from './moduleSplitter.js';
+import { buildPastPaperModules, mergePatterns, saveExamPattern } from './PastPaper.js';
 
 const log = createLogger('rebuild');
 
@@ -187,7 +188,7 @@ export async function rebuildCourse(
 ): Promise<RebuildOutcome> {
   const { data: course, error: courseError } = await supabase
     .from('courses')
-    .select('id, source_content, user_context, detected_headings, heading_detection_method')
+    .select('id, title, source_content, user_context, detected_headings, heading_detection_method')
     .eq('id', courseId)
     .eq('user_id', userId)
     .maybeSingle();
@@ -222,15 +223,37 @@ export async function rebuildCourse(
     // Each source is split on its own, in order; their modules follow one another
     const sources = await rebuildSources(course);
     const parts: Array<Awaited<ReturnType<typeof aiService.parseContentIntoModules>>[number] & { source_id: string | null }> = [];
+    let rebuildPattern: ExamPattern | null = null;
     for (const source of sources) {
-      const split = await aiService.parseContentIntoModules({
-        content: source.content,
-        context: instructions ?? undefined,
-        courseId,
-        detectedHeadings: source.detected_headings || [],
-        headingDetectionMethod: source.heading_detection_method || 'none',
-        moduleLength,
-      });
+      let split: Array<{
+        course_id: string;
+        title: string;
+        content: string;
+        module_order: number;
+        word_count: number;
+        estimated_read_time: number;
+      }>;
+      if ((source as any).kind === 'past_paper') {
+        // A past paper is rebuilt the same way it was first built: structure
+        // read again, study notes written per topic.
+        const paper = await buildPastPaperModules({
+          courseId,
+          content: source.content,
+          filename: course.title || 'Past paper',
+          context: instructions,
+        });
+        split = paper.modules;
+        rebuildPattern = mergePatterns(rebuildPattern, paper.pattern);
+      } else {
+        split = await aiService.parseContentIntoModules({
+          content: source.content,
+          context: instructions ?? undefined,
+          courseId,
+          detectedHeadings: source.detected_headings || [],
+          headingDetectionMethod: source.heading_detection_method || 'none',
+          moduleLength,
+        });
+      }
       for (const p of split) parts.push({ ...p, module_order: parts.length + 1, source_id: source.id });
     }
 
@@ -263,6 +286,7 @@ export async function rebuildCourse(
       p_built_context: instructions,
     });
     if (swapError) throw isMissing(swapError) ? MIGRATION_NEEDED : swapError;
+    if (rebuildPattern) await saveExamPattern(courseId, rebuildPattern);
 
     const result: RebuildOutcome = {
       modulesBefore: old.length,

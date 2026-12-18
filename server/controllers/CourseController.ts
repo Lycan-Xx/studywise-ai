@@ -5,6 +5,7 @@ import { formatCourse, needsFormatting, tidyText } from '../services/formatting/
 import { rebuildCourse, rebuildStatus, courseResultCount, RebuildError, MIGRATION_NEEDED } from '../services/CourseRebuild.js';
 import { isModuleLength, type ModuleLength } from '../services/moduleSplitter.js';
 import { addSource, ensureSources, listSources, readNewSource, removeSource, MAX_SOURCES } from '../services/CourseSources.js';
+import { buildPastPaperModules, markFirstSourceKind, saveExamPattern, sourceKindFrom } from '../services/PastPaper.js';
 
 /** Longest course title and instructions accepted */
 const TITLE_MAX = 150;
@@ -23,7 +24,8 @@ function sendRebuildError(res: Response, error: unknown, fallback: string) {
  */
 const COURSE_COLUMNS =
   'id, user_id, title, description, source_filename, source_file_type, user_context, parsing_status, ' +
-  'parsing_error, used_fallback, total_modules, created_at, updated_at, last_studied_at, heading_detection_method';
+  'parsing_error, used_fallback, total_modules, created_at, updated_at, last_studied_at, heading_detection_method, ' +
+  'exam_pattern';
 
 /** A course row as sent to the app (see COURSE_COLUMNS) */
 function forClient<T extends Record<string, any> | null | undefined>(course: T): T {
@@ -106,14 +108,29 @@ export class CourseController {
       console.log('Course created successfully:', course.id);
 
       // Parse content into modules using AI
+      const kind = sourceKindFrom(req.body);
       try {
-        const modules = await aiService.parseContentIntoModules({
-          content,
-          context: user_context,
-          courseId: course.id,
-          detectedHeadings: detected_headings || [],
-          headingDetectionMethod: heading_detection_method || 'none',
-        });
+        let modules: any[];
+        if (kind === 'past_paper') {
+          // A past paper has no explanations: read its structure, then write
+          // study notes per topic. The pattern shapes every future test.
+          const paper = await buildPastPaperModules({
+            courseId: course.id,
+            content,
+            filename,
+            context: user_context || null,
+          });
+          modules = paper.modules;
+          await saveExamPattern(course.id, paper.pattern);
+        } else {
+          modules = await aiService.parseContentIntoModules({
+            content,
+            context: user_context,
+            courseId: course.id,
+            detectedHeadings: detected_headings || [],
+            headingDetectionMethod: heading_detection_method || 'none',
+          });
+        }
 
         // Insert modules
         const { error: modulesError } = await supabase
@@ -122,6 +139,7 @@ export class CourseController {
 
         if (modulesError) throw modulesError;
         await ensureSources(course.id).catch((err) => console.warn('Could not record the course source:', err?.message ?? err));
+        if (kind === 'past_paper') await markFirstSourceKind(course.id, 'past_paper');
 
         // Update course status
         await supabase

@@ -38,6 +38,27 @@ export interface Module {
   format_status?: 'pending' | 'done' | 'failed' | null;
 }
 
+export interface CourseExamPatternSection {
+  name: string;
+  questionType: string;
+  count: number;
+  marksEach?: number;
+  instruction?: string;
+  styleExample?: string;
+}
+
+export interface CourseExamPattern {
+  totalQuestions: number;
+  totalMarks?: number;
+  durationMinutes?: number;
+  sections: CourseExamPatternSection[];
+  difficultyMix?: { easy?: number; medium?: number; hard?: number };
+  topics: Array<{ name: string; weight?: number }>;
+  originalQuestions?: string[];
+  styleNotes?: string;
+  generatedNotes?: boolean;
+}
+
 export interface Course {
   id: string;
   user_id: string;
@@ -54,6 +75,8 @@ export interface Course {
   created_at: string;
   updated_at: string;
   last_studied_at?: string;
+  /** Set when the course was built from a past question paper */
+  exam_pattern?: CourseExamPattern | null;
 }
 
 export interface RebuildOutcome {
@@ -87,6 +110,8 @@ export interface RemoveSourceOutcome {
 export interface GenerateOptions {
   /** The upload is handwritten notes (uses the handwriting OCR models) */
   handwritten?: boolean;
+  /** The upload is a past question paper: build AI study notes from its topics and follow its exam pattern */
+  pastPaper?: boolean;
 }
 
 interface CourseState {
@@ -195,6 +220,7 @@ export const useCourseStore = create<CourseState>()(
             fileType: getFileType(file.name),
             detectedHeadings: processed.headings,        // NEW: structural hints
             headingDetectionMethod: processed.detectionMethod, // NEW: confidence signal
+            sourceKind: options.pastPaper ? 'past_paper' : 'notes',
           });
 
           set({ currentCourse: course, isGenerating: false, generationStage: null, ocrProgress: null, generationNotice: notice });
@@ -304,6 +330,7 @@ export const useCourseStore = create<CourseState>()(
           content: processed.text,
           detectedHeadings: processed.headings,
           headingDetectionMethod: processed.detectionMethod,
+          sourceKind: options.pastPaper ? 'past_paper' : 'notes',
         });
         await showChanged(courseId, course);
         return { modulesAdded: outcome.modulesAdded, totalModules: outcome.totalModules, notice };

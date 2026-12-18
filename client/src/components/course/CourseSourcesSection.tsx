@@ -44,6 +44,7 @@ export function CourseSourcesSection({ courseId, fallbackSource, settings, loadi
 
   const [picked, setPicked] = useState<File | null>(null);
   const [handwritten, setHandwritten] = useState(false);
+  const [pastPaper, setPastPaper] = useState(false);
   const [progress, setProgress] = useState<SourceProgress | null>(null);
   const [removing, setRemoving] = useState<CourseSource | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -63,6 +64,7 @@ export function CourseSourcesSection({ courseId, fallbackSource, settings, loadi
     }
     setPicked(file);
     setHandwritten(false);
+    setPastPaper(false);
   };
 
   const add = async () => {
@@ -70,7 +72,7 @@ export function CourseSourcesSection({ courseId, fallbackSource, settings, loadi
     onBusyChange(true);
     setProgress({ stage: 'reading' });
     try {
-      const outcome = await addSource(courseId, picked, { handwritten }, setProgress);
+      const outcome = await addSource(courseId, picked, { handwritten, pastPaper }, setProgress);
       toast({
         title: 'Material added',
         description:
@@ -128,6 +130,11 @@ export function CourseSourcesSection({ courseId, fallbackSource, settings, loadi
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-studywise-gray-900" title={s.filename ?? undefined}>
                   {s.filename || 'Uploaded text'}
+                  {s.kind === 'past_paper' && (
+                    <span className="ml-1.5 rounded bg-primary/10 px-1.5 py-0.5 align-middle text-[10px] font-medium uppercase tracking-wide text-primary">
+                      Past paper
+                    </span>
+                  )}
                 </p>
                 <p className="text-xs text-studywise-gray-500">
                   {[
@@ -193,6 +200,18 @@ export function CourseSourcesSection({ courseId, fallbackSource, settings, loadi
                   <span>
                     <span className="font-medium text-studywise-gray-900">These are handwritten notes</span>
                     <span className="block text-studywise-gray-500">Reads handwriting more carefully.</span>
+                  </span>
+                </label>
+              )}
+
+              {!progress && (
+                <label className="flex items-start gap-2.5 text-xs">
+                  <Checkbox checked={pastPaper} onCheckedChange={(c) => setPastPaper(c === true)} className="mt-0.5" />
+                  <span>
+                    <span className="font-medium text-studywise-gray-900">This is a past question paper</span>
+                    <span className="block text-studywise-gray-500">
+                      Adds AI-written notes for its topics and uses its format in tests.
+                    </span>
                   </span>
                 </label>
               )}

@@ -67,6 +67,8 @@ export interface CourseSource {
   id: string | null;
   filename: string | null;
   file_type: string | null;
+  /** 'past_paper' when the upload was a past question paper */
+  kind?: string | null;
   added_at: string;
   characters: number | null;
   words: number | null;
