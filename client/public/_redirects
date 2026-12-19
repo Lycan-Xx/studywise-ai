@@ -9,4 +9,6 @@
 /*.woff2 /:splat   200
 /*.ttf   /:splat   200
 /*.eot   /:splat   200
+/*.webmanifest /:splat 200
+/*.json  /:splat   200
 /*       /index.html   200

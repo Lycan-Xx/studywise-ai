@@ -19,6 +19,7 @@ import NotFound from "@/pages/not-found";
 import AuthRoot from "@/auth/AuthRoot";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { InstallBanner } from "@/components/pwa/InstallApp";
 
 function Router() {
   return (
@@ -83,6 +84,7 @@ function App() {
       <AuthProvider>
         <TooltipProvider>
           <Toaster />
+          <InstallBanner />
           <Router />
         </TooltipProvider>
       </AuthProvider>

@@ -21,6 +21,7 @@ import { useLocation } from "wouter";
 import { Bell, LogOut, User, Settings as SettingsIcon, Save, AlertTriangle, RefreshCw } from "lucide-react";
 import { ApiService } from "@/services/apiService";
 import { UsageCard } from "@/components/settings/UsageCard";
+import { InstallAppCard } from "@/components/pwa/InstallApp";
 import { PageHeader } from '@/components/layout/PageHeader';
 
 export default function Settings() {
@@ -521,6 +522,9 @@ ${profileInfo.fullName || 'StudyWise AI User'}`);
           </div>
         </CardContent>
       </Card>
+
+      {/* Install as an app */}
+      <InstallAppCard />
 
       {/* AI usage and what it cost */}
       <UsageCard />
