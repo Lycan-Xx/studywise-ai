@@ -89,6 +89,7 @@ export interface CourseSettings {
     questions_per_module: number | null;
     exam_question_count: number | null;
   } | null;
+  paper_gaps?: string[] | null;
   question_defaults: { type: 'mcq' | 'true_false' | 'mixed'; difficulty: 'easy' | 'medium' | 'hard'; per_module: number };
   /** The instructions changed since the modules were built */
   instructions_changed: boolean;

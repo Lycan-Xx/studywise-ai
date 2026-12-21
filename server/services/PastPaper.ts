@@ -108,6 +108,12 @@ export async function buildPastPaperModules(opts: {
   return { pattern, modules };
 }
 
+/** Read only the paper's structure: no notes are written (a course with handouts) */
+export async function readPaperPattern(content: string, filename: string): Promise<ExamPattern> {
+  const pattern = await aiService.extractExamPattern(content, filename);
+  return { ...pattern, generatedNotes: false };
+}
+
 /** Merge a newly read pattern into the course's existing one. */
 export function mergePatterns(existing: ExamPattern | null | undefined, next: ExamPattern): ExamPattern {
   if (!existing) return next;
@@ -129,7 +135,13 @@ export function mergePatterns(existing: ExamPattern | null | undefined, next: Ex
     seenQuestions.add(q.toLowerCase());
   }
 
-  return { ...next, topics, originalQuestions: originals.slice(0, 200) };
+  return {
+    ...next,
+    topics,
+    originalQuestions: originals.slice(0, 200),
+    // Notes stay AI-written if any earlier paper wrote them
+    generatedNotes: !!existing.generatedNotes || !!next.generatedNotes,
+  };
 }
 
 /** Save the course's exam pattern (newest sections win). */

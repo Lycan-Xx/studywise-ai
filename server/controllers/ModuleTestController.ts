@@ -196,6 +196,7 @@ export class ModuleTestController {
         (pattern && pattern.totalQuestions > 0 ? Math.min(pattern.totalQuestions, 60) : DEFAULT_EXAM_QUESTIONS);
 
       const examQuestions = await generateExamQuestions({
+        courseId,
         total,
         modules,
         pattern,

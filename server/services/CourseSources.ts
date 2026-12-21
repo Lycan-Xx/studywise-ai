@@ -18,7 +18,8 @@ import { aiService } from './AIService.js';
 import { formatCourse } from './formatting/ModuleFormatter.js';
 import { isModuleLength, type ModuleLength } from './moduleSplitter.js';
 import { RebuildError, rebuildStatus } from './CourseRebuild.js';
-import { buildPastPaperModules, mergePatterns, saveExamPattern } from './PastPaper.js';
+import { refreshWeights } from './topicWeights.js';
+import { buildPastPaperModules, mergePatterns, readPaperPattern, saveExamPattern } from './PastPaper.js';
 import type { ExamPattern } from './AIService.js';
 
 const log = createLogger('sources');
@@ -47,6 +48,7 @@ export interface SourceSummary {
   added_at: string;
   characters: number;
   words: number;
+  kind?: 'notes' | 'past_paper';
   /** Modules built from this source */
   modules: number;
   /** Module test results that removing it would delete */
@@ -171,8 +173,14 @@ export async function addSource(courseId: string, userId: string, source: NewSou
   let parts: Array<Awaited<ReturnType<typeof aiService.parseContentIntoModules>>[number]>;
   let pattern: ExamPattern | null = null;
 
-  if (source.kind === 'past_paper') {
-    // A past paper is a pattern + topics, not study text: write notes per topic
+  if (source.kind === 'past_paper' && sources.some((s) => s.kind !== 'past_paper')) {
+    // The course has handouts: the paper only sets the exam style and topic weights
+    const next = await readPaperPattern(source.content, source.filename);
+    pattern = mergePatterns(course.exam_pattern as ExamPattern | null, next);
+    pattern.generatedNotes = !!(course.exam_pattern as ExamPattern | null)?.generatedNotes;
+    parts = [];
+  } else if (source.kind === 'past_paper') {
+    // A paper alone has nothing to study from: write notes per topic
     const paper = await buildPastPaperModules({
       courseId,
       content: source.content,
@@ -209,6 +217,8 @@ export async function addSource(courseId: string, userId: string, source: NewSou
   if (error?.code === 'P0002') throw new RebuildError(`A course can have up to ${MAX_SOURCES} sources.`, 409);
   if (error) throw error;
   if (pattern) await saveExamPattern(courseId, pattern);
+  // A paper beside handouts: work out which handouts it stresses, and what they miss
+  if (pattern && parts.length === 0) await refreshWeights(courseId).catch(() => {});
 
   const outcome: AddOutcome = {
     sourceId: (data as any).source_id,
@@ -246,6 +256,10 @@ export async function removeSource(courseId: string, userId: string, sourceId: s
   const source = sources.find((s) => s.id === sourceId);
   if (!source) throw new RebuildError('That source is not part of this course.', 404);
   if (sources.length <= 1) throw new RebuildError("A course needs at least one source. Delete the course instead.", 409);
+  // A past paper next to handouts has no modules of its own
+  if (sources.filter((s) => s.id !== sourceId).every((s) => s.kind === 'past_paper' && s.modules === 0)) {
+    throw new RebuildError('Without this source the course would have nothing to study from. Add other material first, or delete the course.', 409);
+  }
   if (!discardScores && source.results > 0) {
     throw new RebuildError("Removing this source deletes its modules' test results. Confirm to continue.", 409);
   }

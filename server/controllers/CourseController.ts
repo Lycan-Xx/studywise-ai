@@ -1,3 +1,4 @@
+import { gapsFor } from '../services/topicWeights.js';
 import { studyView } from '../services/studyView.js';
 import { courseQuestionSettings, questionSettings, readQuestionChanges } from '../services/questionSettings.js';
 import { Request, Response } from 'express';
@@ -457,11 +458,15 @@ export class CourseController {
         await ensureSources(courseId).catch(() => {});
         sources = await listSources(courseId).catch(() => null);
       }
+      const { data: paper } = await supabase.from('courses').select('exam_pattern').eq('id', courseId).maybeSingle();
+      const { data: moduleIds } = await supabase.from('modules').select('id').eq('course_id', courseId);
       const questions = await courseQuestionSettings(courseId);
       const defaults = await questionSettings(courseId, userId);
       return res.json({
         /** The course's own question settings (null: not set, or migration missing) */
         questions,
+        /** Paper topics that no module covers (null: unknown) */
+        paper_gaps: gapsFor(paper?.exam_pattern as any, moduleIds ?? []),
         question_defaults: { type: defaults.type, difficulty: defaults.difficulty, per_module: defaults.perModule },
         title: course.title,
         user_context: course.user_context ?? '',

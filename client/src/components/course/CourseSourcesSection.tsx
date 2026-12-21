@@ -76,7 +76,9 @@ export function CourseSourcesSection({ courseId, fallbackSource, settings, loadi
       toast({
         title: 'Material added',
         description:
-          `${plural(outcome.modulesAdded, 'new module')} after your current ones. Your scores are kept.` +
+          (outcome.modulesAdded === 0
+            ? 'No new modules: this paper now sets your exam format and which topics get more questions. Your scores are kept.'
+            : `${plural(outcome.modulesAdded, 'new module')} after your current ones. Your scores are kept.`) +
           (outcome.notice ? ` ${outcome.notice}` : ''),
       });
       setPicked(null);
@@ -210,7 +212,7 @@ export function CourseSourcesSection({ courseId, fallbackSource, settings, loadi
                   <span>
                     <span className="font-medium text-studywise-gray-900">This is a past question paper</span>
                     <span className="block text-studywise-gray-500">
-                      Adds AI-written notes for its topics and uses its format in tests.
+                      With handouts in the course, it only sets the exam format and topic weights. Alone, it gets AI-written notes.
                     </span>
                   </span>
                 </label>

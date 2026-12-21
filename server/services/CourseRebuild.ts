@@ -23,7 +23,8 @@ import { createLogger } from '../lib/logger.js';
 import { aiService, type ExamPattern } from './AIService.js';
 import { formatCourse } from './formatting/ModuleFormatter.js';
 import type { ModuleLength } from './moduleSplitter.js';
-import { buildPastPaperModules, mergePatterns, saveExamPattern } from './PastPaper.js';
+import { refreshWeights } from './topicWeights.js';
+import { buildPastPaperModules, mergePatterns, readPaperPattern, saveExamPattern } from './PastPaper.js';
 
 const log = createLogger('rebuild');
 
@@ -233,8 +234,14 @@ export async function rebuildCourse(
         word_count: number;
         estimated_read_time: number;
       }>;
-      if ((source as any).kind === 'past_paper') {
-        // A past paper is rebuilt the same way it was first built: structure
+      if ((source as any).kind === 'past_paper' && sources.some((s: any) => s.kind !== 'past_paper')) {
+        // With handouts in the course, a paper only sets the exam style and topic weights
+        const next = await readPaperPattern(source.content, course.title || 'Past paper');
+        rebuildPattern = mergePatterns(rebuildPattern, next);
+        rebuildPattern.generatedNotes = false;
+        split = [];
+      } else if ((source as any).kind === 'past_paper') {
+        // A paper alone is rebuilt the way it was first built: structure
         // read again, study notes written per topic.
         const paper = await buildPastPaperModules({
           courseId,
@@ -286,7 +293,10 @@ export async function rebuildCourse(
       p_built_context: instructions,
     });
     if (swapError) throw isMissing(swapError) ? MIGRATION_NEEDED : swapError;
-    if (rebuildPattern) await saveExamPattern(courseId, rebuildPattern);
+    if (rebuildPattern) {
+      await saveExamPattern(courseId, rebuildPattern);
+      if (!rebuildPattern.generatedNotes) await refreshWeights(courseId).catch(() => {});
+    }
 
     const result: RebuildOutcome = {
       modulesBefore: old.length,

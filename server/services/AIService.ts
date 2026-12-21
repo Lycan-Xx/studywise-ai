@@ -47,6 +47,8 @@ export interface ExamPattern {
   styleNotes?: string;
   /** The course modules were written by the AI from the paper's topics */
   generatedNotes?: boolean;
+  /** Which module covers which paper topic (see topicWeights.ts) */
+  mapping?: { signature: string; byModule: Record<string, number>; uncovered: string[] };
 }
 
 interface GenerateQuestionsOptions {

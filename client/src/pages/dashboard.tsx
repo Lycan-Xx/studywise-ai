@@ -173,7 +173,7 @@ export default function Dashboard() {
 
         {items.some((i) => i.pastPaper) && (
           <p className="text-xs text-studywise-gray-500">
-            A past paper adds AI-written notes on its topics (check them) and sets the format of your tests.
+            A past paper alone gets AI-written notes on its topics (check them). With handouts in the same course, it only sets the exam format and which topics get more questions.
           </p>
         )}
 

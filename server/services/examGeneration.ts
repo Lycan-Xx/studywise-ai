@@ -1,12 +1,14 @@
 import { aiService, type ExamPattern, type GeneratedQuestion } from './AIService.js';
 import { batches, groupContent, share } from './examPlan.js';
+import { moduleWeights } from './topicWeights.js';
 import type { questionSettings } from './questionSettings.js';
 
 const PARALLEL = 4;
 
 interface ExamRequest {
   total: number;
-  modules: Array<{ title: string; content: string }>;
+  courseId: string;
+  modules: Array<{ id: string; title: string; content: string }>;
   pattern: ExamPattern | null;
   settings: Awaited<ReturnType<typeof questionSettings>>;
   subject: string;
@@ -20,7 +22,12 @@ export async function generateExamQuestions(req: ExamRequest): Promise<Generated
   // One "job" per slice of material; its batches run one after another so
   // each can avoid the questions already written for that material
   let jobs: Array<{ content: string; subject: string; count: number }>;
-  if (pattern) {
+  const weighted = pattern ? await moduleWeights(req.courseId, pattern, modules) : null;
+  if (pattern && weighted) {
+    // The paper's topics decide how many questions each module gets
+    const counts = share(total, weighted.weights);
+    jobs = modules.map((m, i) => ({ content: `## ${m.title}\n${m.content}`, subject: m.title, count: counts[i] }));
+  } else if (pattern) {
     const groups = groupContent(modules);
     const counts = share(total, groups.map((g) => g.length));
     jobs = groups.map((content, i) => ({ content, subject: req.subject, count: counts[i] }));

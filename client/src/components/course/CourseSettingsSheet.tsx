@@ -198,6 +198,13 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
               />
             </Section>
 
+            {settings.data?.paper_gaps && settings.data.paper_gaps.length > 0 && (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                Your past paper tests topics your handouts don't seem to cover: {settings.data.paper_gaps.join(', ')}. Exam
+                questions can't be written for them until you add material that does.
+              </p>
+            )}
+
             <Section
               title="Rebuild"
               description="Rebuilds the modules from your sources with your current instructions: new titles and key points, in the module length you choose. All your text is kept."
