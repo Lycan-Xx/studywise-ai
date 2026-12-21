@@ -1,3 +1,4 @@
+import type { UploadItem } from '@/stores/useCourseStore';
 import { useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { ArrowRight, BookOpen, FileUp, ListChecks, Loader2, Plus } from 'lucide-react';
@@ -16,6 +17,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { PageHeader } from '@/components/layout/PageHeader';
 
+const MAX_FILES = 10;
 const MAX_CONTEXT = 500;
 const PREVIEW_CHARS = 5000;
 
@@ -31,16 +33,15 @@ export default function Dashboard() {
   const { user } = useAuth();
   const {
     generateCourse, isGenerating, generationStage, generationError, setGenerationError,
-    ocrProgress, clearGenerationNotice,
+    ocrProgress, currentFile, clearGenerationNotice,
   } = useCourseStore();
   const { toast } = useToast();
   const { courses, loading: coursesLoading, error: coursesError, reload } = useCoursesWithProgress();
 
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [items, setItems] = useState<UploadItem[]>([]);
+  const [previewFile, setPreviewFile] = useState<File | null>(null);
   const [context, setContext] = useState('');
   const [showContext, setShowContext] = useState(false);
-  const [handwritten, setHandwritten] = useState(false);
-  const [pastPaper, setPastPaper] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ open: boolean; loading: boolean; text: string }>({
     open: false,
@@ -54,16 +55,23 @@ export default function Dashboard() {
   const isPaged = (file: File | null) =>
     !!file && (isImageFile(file) || file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
 
-  const handleFileSelect = (file: File) => {
-    setSelectedFile(file);
-    setHandwritten(false);
-    setPastPaper(false);
+  const addFile = (file: File) => {
+    setItems((list) => {
+      if (list.some((i) => i.file.name === file.name && i.file.size === file.size)) return list;
+      if (list.length >= MAX_FILES) {
+        setError(`A course can have up to ${MAX_FILES} files.`);
+        return list;
+      }
+      return [...list, { file }];
+    });
     setError(null);
     setGenerationError(null);
   };
+  const changeItem = (index: number, changes: Partial<UploadItem>) =>
+    setItems((list) => list.map((item, i) => (i === index ? { ...item, ...changes } : item)));
 
-  const handlePreview = async () => {
-    if (!selectedFile) return;
+  const handlePreview = async (selectedFile: File) => {
+    setPreviewFile(selectedFile);
     setPreview({ open: true, loading: true, text: '' });
     try {
       if (isPaged(selectedFile)) {
@@ -97,10 +105,10 @@ export default function Dashboard() {
   };
 
   const handleGenerate = async () => {
-    if (!selectedFile) return;
+    if (!items.length) return;
     setError(null);
     try {
-      const course = await generateCourse(selectedFile, context.trim() || undefined, { handwritten, pastPaper });
+      const course = await generateCourse(items, context.trim() || undefined);
       const notice = useCourseStore.getState().generationNotice;
       if (notice) {
         toast({ title: 'Course created, with a note', description: notice });
@@ -125,47 +133,48 @@ export default function Dashboard() {
         <h2 id="create-heading" className="sr-only">Create a course</h2>
 
         <FileUploadZone
-          file={selectedFile}
-          onFileSelect={handleFileSelect}
-          onClear={() => setSelectedFile(null)}
+          multiple
+          file={null}
+          onFileSelect={addFile}
+          onClear={() => setItems([])}
           onInvalidFile={(msg) => setError(msg)}
-          onPreview={handlePreview}
           disabled={isGenerating}
         />
 
-        {isPaged(selectedFile) && (
-          <label className="flex items-start gap-3 rounded-xl border border-studywise-gray-200 bg-white px-4 py-3 text-sm">
-            <Checkbox
-              checked={handwritten}
-              onCheckedChange={(checked) => setHandwritten(checked === true)}
-              disabled={isGenerating}
-              className="mt-0.5"
-            />
-            <span>
-              <span className="font-medium text-studywise-gray-900">These are handwritten notes</span>
-              <span className="block text-studywise-gray-500">
-                Reads handwriting more carefully. Typed or scanned handouts don't need this.
-              </span>
-            </span>
-          </label>
+        {items.length > 0 && (
+          <ul className="space-y-2" aria-label="Files for this course">
+            {items.map((item, i) => (
+              <li key={`${item.file.name}-${item.file.size}`} className="rounded-xl border border-studywise-gray-200 bg-white px-4 py-3 text-sm">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate font-medium text-studywise-gray-900">{item.file.name}</span>
+                  <Button variant="ghost" size="sm" onClick={() => handlePreview(item.file)} disabled={isGenerating}>
+                    Preview
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setItems((list) => list.filter((_, n) => n !== i))} disabled={isGenerating}>
+                    Remove
+                  </Button>
+                </div>
+                <div className="mt-1 flex flex-wrap gap-x-5 gap-y-2 text-studywise-gray-600">
+                  {isPaged(item.file) && (
+                    <label className="flex items-center gap-2">
+                      <Checkbox checked={!!item.handwritten} onCheckedChange={(c) => changeItem(i, { handwritten: c === true })} disabled={isGenerating} />
+                      Handwritten
+                    </label>
+                  )}
+                  <label className="flex items-center gap-2">
+                    <Checkbox checked={!!item.pastPaper} onCheckedChange={(c) => changeItem(i, { pastPaper: c === true })} disabled={isGenerating} />
+                    Past question paper
+                  </label>
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
 
-        {selectedFile && (
-          <label className="flex items-start gap-3 rounded-xl border border-studywise-gray-200 bg-white px-4 py-3 text-sm">
-            <Checkbox
-              checked={pastPaper}
-              onCheckedChange={(checked) => setPastPaper(checked === true)}
-              disabled={isGenerating}
-              className="mt-0.5"
-            />
-            <span>
-              <span className="font-medium text-studywise-gray-900">This is a past question paper</span>
-              <span className="block text-studywise-gray-500">
-                We'll write study notes from its topics and copy its exam format in your tests. The notes are
-                AI-generated, so check facts against your textbook.
-              </span>
-            </span>
-          </label>
+        {items.some((i) => i.pastPaper) && (
+          <p className="text-xs text-studywise-gray-500">
+            A past paper adds AI-written notes on its topics (check them) and sets the format of your tests.
+          </p>
         )}
 
         {showContext ? (
@@ -210,7 +219,7 @@ export default function Dashboard() {
           ) : (
             <span />
           )}
-          <Button onClick={handleGenerate} disabled={!selectedFile || isGenerating} className="gap-2">
+          <Button onClick={handleGenerate} disabled={!items.length || isGenerating} className="gap-2">
             {isGenerating ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -291,13 +300,13 @@ export default function Dashboard() {
         isOpen={isGenerating}
         stage={generationStage}
         ocrProgress={ocrProgress}
-        fileName={selectedFile?.name}
+        fileName={currentFile ?? undefined}
       />
 
       <Dialog open={preview.open} onOpenChange={(open) => setPreview((p) => ({ ...p, open }))}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle className="truncate pr-6">{selectedFile?.name ?? 'Preview'}</DialogTitle>
+            <DialogTitle className="truncate pr-6">{previewFile?.name ?? 'Preview'}</DialogTitle>
           </DialogHeader>
           {preview.loading ? (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-studywise-gray-500">

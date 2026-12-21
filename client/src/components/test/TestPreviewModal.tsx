@@ -1,3 +1,4 @@
+import { MathText } from '@/components/MathText';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Clock, FileQuestion } from 'lucide-react';
@@ -62,7 +63,7 @@ export function TestPreviewModal({
                 Sample Question:
               </p>
               <p className="text-studywise-gray-900 mb-3">
-                {sampleQuestion.question}
+                <MathText>{sampleQuestion.question}</MathText>
               </p>
               {sampleQuestion.options && (
                 <div className="space-y-2">
@@ -71,7 +72,7 @@ export function TestPreviewModal({
                       key={index}
                       className="px-3 py-2 bg-studywise-gray-50 rounded text-sm text-studywise-gray-700"
                     >
-                      {option}
+                      <MathText>{option}</MathText>
                     </div>
                   ))}
                 </div>

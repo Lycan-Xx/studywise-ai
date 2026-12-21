@@ -1,3 +1,4 @@
+import { MathText } from '@/components/MathText';
 import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -363,7 +364,7 @@ export function TestTakingOverlay({
                 <CardContent className="p-4 sm:p-6">
                   <div className="space-y-4 sm:space-y-6">
                     <h2 className="text-base sm:text-lg font-medium text-slate-900 leading-relaxed">
-                      {currentQuestion.question}
+                      <MathText>{currentQuestion.question}</MathText>
                     </h2>
 
                     <div className="space-y-2 sm:space-y-3">
@@ -390,7 +391,7 @@ export function TestTakingOverlay({
                                 {String.fromCharCode(65 + index)}
                               </span>
                               <span className="text-sm sm:text-base text-slate-700 leading-relaxed flex-1">
-                                {option}
+                                <MathText>{option}</MathText>
                               </span>
                             </div>
                           </Label>

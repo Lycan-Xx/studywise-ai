@@ -174,7 +174,14 @@ export class ApiService {
   }
 
   /** Change a course's title and/or instructions; returns the course */
-  static async updateCourse(courseId: string, changes: { title?: string; user_context?: string | null }): Promise<any> {
+  static async updateCourse(courseId: string, changes: {
+    title?: string;
+    user_context?: string | null;
+    question_type?: string;
+    difficulty?: string;
+    questions_per_module?: number;
+    exam_question_count?: number | null;
+  }): Promise<any> {
     const response = await this.patch(`/api/courses/${courseId}`, changes);
     if (!response.ok) await this.throwResponseError(response, 'Could not save the changes');
     return response.json();

@@ -1,5 +1,7 @@
 import ReactMarkdown from 'react-markdown';
+import { MathText } from '@/components/MathText';
 import remarkGfm from 'remark-gfm';
+import { remarkMathPlugins, rehypeMathPlugins } from '@/lib/math';
 import { Button } from '../ui/button';
 import { ChevronLeft, ChevronRight, GraduationCap, Lightbulb, Loader2, PlayCircle } from 'lucide-react';
 import type { Module } from '../../stores/useCourseStore';
@@ -74,7 +76,7 @@ export function ModuleContent({
             {keyPoints.map((point, i) => (
               <li key={i} className="flex gap-2.5 leading-relaxed">
                 <span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary" aria-hidden="true" />
-                <span>{point}</span>
+                <span><MathText>{point}</MathText></span>
               </li>
             ))}
           </ul>
@@ -83,7 +85,8 @@ export function ModuleContent({
 
       <div className="mb-12">
         <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
+          remarkPlugins={[remarkGfm, ...remarkMathPlugins]}
+          rehypePlugins={rehypeMathPlugins}
           components={{
             h1: ({ children }) => (
               <h2 className="text-2xl font-bold text-studywise-gray-900 mt-8 mb-3 leading-tight">{children}</h2>

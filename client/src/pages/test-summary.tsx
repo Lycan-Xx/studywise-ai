@@ -1,3 +1,4 @@
+import { MathText } from '@/components/MathText';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useLocation } from 'wouter';
 import { Button } from '../components/ui/button';
@@ -336,7 +337,7 @@ export default function TestSummary() {
                     )}
                     <div className="flex-1 min-w-0">
                       <p className="font-medium text-studywise-gray-900 mb-1">
-                        {index + 1}. {question.question_text}
+                        {index + 1}. <MathText>{question.question_text}</MathText>
                       </p>
                       <QuestionMeta answer={userAnswer} />
 
@@ -361,7 +362,7 @@ export default function TestSummary() {
                                       : 'bg-studywise-gray-50 text-studywise-gray-700'
                               }`}
                             >
-                              {option}
+                              <MathText>{option}</MathText>
                               {isCorrectAnswer && ' ✓'}
                               {isUserAnswer && !isCorrectAnswer && ' ✗'}
                             </div>
@@ -374,7 +375,7 @@ export default function TestSummary() {
                       {question.explanation && (
                         <div className="bg-blue-50 border border-blue-200 rounded p-3 text-sm text-blue-900">
                           <p className="font-medium mb-1">Explanation</p>
-                          <p>{question.explanation}</p>
+                          <p><MathText>{question.explanation}</MathText></p>
                         </div>
                       )}
 
@@ -508,7 +509,7 @@ function AnalysisPanel({ analysis }: { analysis: Analysis }) {
                 {m.explanation && (
                   <p className="mt-2 text-studywise-gray-800">
                     <span className="font-medium">The idea: </span>
-                    {m.explanation}
+                    <MathText>{m.explanation}</MathText>
                   </p>
                 )}
                 {m.example && (

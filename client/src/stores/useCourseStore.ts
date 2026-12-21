@@ -114,6 +114,11 @@ export interface GenerateOptions {
   pastPaper?: boolean;
 }
 
+/** One picked file and what the student said it is */
+export interface UploadItem extends GenerateOptions {
+  file: File;
+}
+
 interface CourseState {
   // Current course being viewed
   currentCourse: Course | null;
@@ -139,7 +144,9 @@ interface CourseState {
   setGenerationError: (error: string | null) => void;
   
   // API actions
-  generateCourse: (file: File, context?: string, options?: GenerateOptions) => Promise<Course>;
+  generateCourse: (items: UploadItem[], context?: string) => Promise<Course>;
+  /** The file being read while a course is created */
+  currentFile: string | null;
   clearGenerationNotice: () => void;
   loadCourse: (courseId: string) => Promise<void>;
   /** Re-fetch modules without a loading state (formatted text arriving) */
@@ -149,7 +156,7 @@ interface CourseState {
   /** Rebuild the modules; `discardScores` confirms the course's test results may be deleted */
   retryCourse: (courseId: string, discardScores?: boolean) => Promise<Course>;
   /** Change the title and/or instructions */
-  updateCourse: (courseId: string, changes: { title?: string; user_context?: string | null }) => Promise<Course>;
+  updateCourse: (courseId: string, changes: Parameters<typeof ApiService.updateCourse>[1]) => Promise<Course>;
   /** Rebuild the modules with the current instructions (deletes the course's test results) */
   rebuildCourse: (courseId: string, moduleLength: ModuleLength) => Promise<RebuildOutcome>;
   /** Add a file to a course as new modules after the existing ones (scores kept) */
@@ -178,6 +185,7 @@ export const useCourseStore = create<CourseState>()(
       generationStage: null,
       ocrProgress: null,
       generationNotice: null,
+      currentFile: null,
       isLoadingCourse: false,
       generationError: null,
 
@@ -193,42 +201,56 @@ export const useCourseStore = create<CourseState>()(
       
       setGenerationError: (error) => set({ generationError: error }),
 
-      generateCourse: async (file: File, context?: string, options: GenerateOptions = {}) => {
+      generateCourse: async (items: UploadItem[], context?: string) => {
         set({ isGenerating: true, generationStage: 'reading', generationError: null, generationNotice: null, ocrProgress: null });
-        
+
         try {
-          // Extract file content + structural headings detected client-side.
+          // Notes before past papers: the first file names the course
+          const ordered = [...items].sort((a, b) => Number(!!a.pastPaper) - Number(!!b.pastPaper));
+
+          // Read every file before creating anything, so a bad file leaves no half-built course.
           // PDFs and photos are split into pages; scanned pages are read by AI.
-          const { processed, notice } = await extractFileContent(file, options, {
-            onOcrStart: (progress) => set({ generationStage: 'ocr', ocrProgress: progress }),
-            onOcrProgress: (progress) => set({ ocrProgress: progress }),
-          });
-          
-          console.log(
-            `📤 Sending course generation request: ` +
-            `${processed.text.length} chars, ` +
-            `${processed.headings.length} headings (${processed.detectionMethod})`
-          );
+          const notices: string[] = [];
+          const read: Array<UploadItem & { processed: ProcessedDocument }> = [];
+          for (const item of ordered) {
+            set({ currentFile: item.file.name, generationStage: 'reading', ocrProgress: null });
+            const { processed, notice } = await extractFileContent(item.file, item, {
+              onOcrStart: (progress) => set({ generationStage: 'ocr', ocrProgress: progress }),
+              onOcrProgress: (progress) => set({ ocrProgress: progress }),
+            });
+            if (notice) notices.push(ordered.length > 1 ? `${item.file.name}: ${notice}` : notice);
+            read.push({ ...item, processed });
+          }
 
-          set({ generationStage: 'organizing' });
-
-          // Call backend API via ApiService
-          const course = await ApiService.generateCourse({
+          const payload = ({ file, processed, pastPaper }: (typeof read)[number]) => ({
             filename: file.name,
             content: processed.text,
-            userContext: context || '',
             fileType: getFileType(file.name),
-            detectedHeadings: processed.headings,        // NEW: structural hints
-            headingDetectionMethod: processed.detectionMethod, // NEW: confidence signal
-            sourceKind: options.pastPaper ? 'past_paper' : 'notes',
+            detectedHeadings: processed.headings,
+            headingDetectionMethod: processed.detectionMethod,
+            sourceKind: (pastPaper ? 'past_paper' : 'notes') as 'past_paper' | 'notes',
           });
 
-          set({ currentCourse: course, isGenerating: false, generationStage: null, ocrProgress: null, generationNotice: notice });
+          const [first, ...rest] = read;
+          set({ generationStage: 'organizing', currentFile: first.file.name, ocrProgress: null });
+          let course = await ApiService.generateCourse({ ...payload(first), userContext: context || '' });
+
+          // The others are added as further sources, in order
+          for (const item of rest) {
+            set({ currentFile: item.file.name });
+            try {
+              ({ course } = await ApiService.addCourseSource(course.id, payload(item)));
+            } catch (error) {
+              notices.push(`${item.file.name} was not added (${error instanceof Error ? error.message : 'unknown error'}). Add it from course settings.`);
+            }
+          }
+
+          set({ currentCourse: course, isGenerating: false, generationStage: null, ocrProgress: null, currentFile: null, generationNotice: notices.join(' ') || null });
           refreshCourse(); // the library and scores now include it
           return course;
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-          set({ generationError: errorMessage, isGenerating: false, generationStage: null, ocrProgress: null });
+          set({ generationError: errorMessage, isGenerating: false, generationStage: null, ocrProgress: null, currentFile: null });
           throw error;
         }
       },

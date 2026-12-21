@@ -20,6 +20,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { useToast } from '@/hooks/use-toast';
 import { useCourseSettings, type ModuleLength, type RebuildStatus } from '@/lib/queries';
 import { useCourseStore, type Course, type RebuildOutcome } from '../../stores/useCourseStore';
+import { QuestionSettingsSection } from './QuestionSettingsSection';
 import { CourseSourcesSection } from './CourseSourcesSection';
 
 const TITLE_MAX = 150;
@@ -171,6 +172,10 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
                   Save instructions
                 </Button>
               </div>
+            </Section>
+
+            <Section title="Questions" description="Used for this course's module tests and final exam.">
+              {settings.data && <QuestionSettingsSection courseId={course.id} settings={settings.data} />}
             </Section>
 
             <Section title="Sources" description="The material this course is built from.">

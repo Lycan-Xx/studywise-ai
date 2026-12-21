@@ -1,3 +1,4 @@
+import { courseQuestionSettings, questionSettings, readQuestionChanges } from '../services/questionSettings.js';
 import { Request, Response } from 'express';
 import { supabase } from '../lib/supabase';
 import { aiService } from '../services/AIService';
@@ -340,7 +341,9 @@ export class CourseController {
     try {
       const { courseId } = req.params;
       const userId = req.user!.id;
-      const changes: Record<string, string | null> = {};
+      const questionChanges = readQuestionChanges(req.body);
+      if (typeof questionChanges === 'string') return res.status(400).json({ message: questionChanges });
+      const changes: Record<string, string | number | null> = { ...questionChanges };
 
       if (req.body?.title !== undefined) {
         const title = typeof req.body.title === 'string' ? req.body.title.replace(/\s+/g, ' ').trim() : '';
@@ -387,6 +390,9 @@ export class CourseController {
         .eq('user_id', userId)
         .select(COURSE_COLUMNS)
         .single();
+      if (error && Object.keys(questionChanges).length && ['42703', 'PGRST204'].includes(error.code)) {
+        return res.status(503).json({ message: 'Question settings need database migration 20261221120000.' });
+      }
       if (error) throw error;
       return res.json(course);
     } catch (error) {
@@ -435,7 +441,12 @@ export class CourseController {
         await ensureSources(courseId).catch(() => {});
         sources = await listSources(courseId).catch(() => null);
       }
+      const questions = await courseQuestionSettings(courseId);
+      const defaults = await questionSettings(courseId, userId);
       return res.json({
+        /** The course's own question settings (null: not set, or migration missing) */
+        questions,
+        question_defaults: { type: defaults.type, difficulty: defaults.difficulty, per_module: defaults.perModule },
         title: course.title,
         user_context: course.user_context ?? '',
         module_length: (built?.module_length as ModuleLength) ?? 'standard',
