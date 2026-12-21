@@ -1,3 +1,4 @@
+import { studyView } from '../services/studyView.js';
 import { courseQuestionSettings, questionSettings, readQuestionChanges } from '../services/questionSettings.js';
 import { Request, Response } from 'express';
 import { supabase } from '../lib/supabase';
@@ -271,6 +272,21 @@ export class CourseController {
       return res.json(rows.map((m) => moduleForClient(m, formattingSupported)));
     } catch (error) {
       return res.status(500).json({ message: 'Failed to fetch modules' });
+    }
+  }
+
+  /** POST /api/courses/:courseId/modules/:moduleId/study */
+  static async studyView(req: Request, res: Response) {
+    try {
+      const { courseId, moduleId } = req.params;
+      const { data: course } = await supabase.from('courses').select('id').eq('id', courseId).eq('user_id', req.user!.id).maybeSingle();
+      if (!course) return res.status(404).json({ message: 'Course not found' });
+      const { data: module } = await supabase.from('modules').select().eq('id', moduleId).eq('course_id', courseId).maybeSingle();
+      if (!module) return res.status(404).json({ message: 'Module not found' });
+      return res.json({ study_content: await studyView(module as any) });
+    } catch (error) {
+      console.error('Study view error:', error);
+      return res.status(502).json({ message: 'Could not build the study view. Please try again.' });
     }
   }
 

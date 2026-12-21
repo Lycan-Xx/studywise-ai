@@ -24,6 +24,7 @@ export type UsageFeature =
   | 'exam_generation'
   | 'analysis'
   | 'formatting'
+  | 'study_view'
   | 'ocr'
   | 'other';
 
@@ -54,6 +55,7 @@ export function featureForRoute(method: string, path: string): UsageFeature {
   if (/\/test\/generate$/.test(path)) return 'test_generation';
   if (/\/exam\/generate$/.test(path)) return 'exam_generation';
   if (/\/insights\/request$|\/submit$/.test(path)) return 'analysis';
+  if (/\/study$/.test(path)) return 'study_view';
   if (/\/ingest\//.test(path)) return 'ocr';
   if (/\/modules$/.test(path)) return 'formatting';
   return 'other';

@@ -34,6 +34,7 @@ export interface Module {
   /** Clean Markdown for reading (AI-formatted, or tidied while that is pending) */
   display_content?: string;
   formatted_content?: string | null;
+  study_content?: string | null;
   key_points?: string[] | null;
   format_status?: 'pending' | 'done' | 'failed' | null;
 }
