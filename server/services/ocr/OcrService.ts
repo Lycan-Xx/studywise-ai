@@ -83,7 +83,7 @@ export function buildOcrPrompt(opts: OcrOptions = {}): string {
     "- If a word or passage cannot be read at all, write [illegible]. Never invent text to fill a gap.",
     "- Skip page furniture: running headers/footers, page numbers, watermarks, stamps, punch holes.",
     "- Diagrams: write [diagram: short description] and transcribe any labels in it.",
-    "- Equations and formulae: write them in LaTeX between $ signs.",
+    "- Equations and formulae: write them in LaTeX between $ signs. Write chemical formulas, ions and reactions with mhchem, e.g. $\\ce{[Co(NH3)6]^3+}$. Keep every subscript, superscript and charge exactly as shown.",
     "- Crossed-out text: leave it out.",
     "- If the page has no text, output exactly: [blank page]",
     "",

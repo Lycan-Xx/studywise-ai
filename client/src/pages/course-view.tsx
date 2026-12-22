@@ -223,8 +223,9 @@ export default function CourseView() {
               <p className="flex items-start gap-2 text-sm text-blue-900">
                 <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
                 <span>
-                  This course was built from a past question paper. Its study notes are AI-written from the paper's
-                  topics, and your tests follow the paper's format with new questions. Check facts against your textbook.
+                  {currentCourse!.exam_pattern.generatedNotes
+                    ? "This course was built from a past question paper. Its study notes are AI-written from the paper's topics, and your tests follow the paper's format with new questions. Check facts against your textbook."
+                    : "Your exams follow a past paper's format, and modules it stresses get more questions. All questions come from your own material."}
                 </span>
               </p>
             </div>

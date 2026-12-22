@@ -20,6 +20,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { useToast } from '@/hooks/use-toast';
 import { useCourseSettings, type ModuleLength, type RebuildStatus } from '@/lib/queries';
 import { useCourseStore, type Course, type RebuildOutcome } from '../../stores/useCourseStore';
+import { QuestionSettingsSection } from './QuestionSettingsSection';
 import { CourseSourcesSection } from './CourseSourcesSection';
 
 const TITLE_MAX = 150;
@@ -173,6 +174,10 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
               </div>
             </Section>
 
+            <Section title="Questions" description="Used for this course's module tests and final exam.">
+              {settings.data && <QuestionSettingsSection courseId={course.id} settings={settings.data} />}
+            </Section>
+
             <Section title="Sources" description="The material this course is built from.">
               <CourseSourcesSection
                 courseId={course.id}
@@ -192,6 +197,13 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
                 disabled={isGenerating}
               />
             </Section>
+
+            {settings.data?.paper_gaps && settings.data.paper_gaps.length > 0 && (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                Your past paper tests topics your handouts don't seem to cover: {settings.data.paper_gaps.join(', ')}. Exam
+                questions can't be written for them until you add material that does.
+              </p>
+            )}
 
             <Section
               title="Rebuild"

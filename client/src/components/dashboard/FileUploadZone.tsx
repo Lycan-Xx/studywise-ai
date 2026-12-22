@@ -8,6 +8,8 @@ const MAX_BYTES = 20 * 1024 * 1024; // 20 MB
 
 interface FileUploadZoneProps {
   file: File | null;
+  /** Allow picking several files; onFileSelect runs once per file */
+  multiple?: boolean;
   onFileSelect: (file: File) => void;
   onClear: () => void;
   onInvalidFile: (message: string) => void;
@@ -39,33 +41,35 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function FileUploadZone({ file, onFileSelect, onClear, onInvalidFile, onPreview, disabled }: FileUploadZoneProps) {
+export function FileUploadZone({ multiple, file, onFileSelect, onClear, onInvalidFile, onPreview, disabled }: FileUploadZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const accept = useCallback(
-    (picked: File | undefined) => {
-      if (!picked) return;
-      const problem = validateUpload(picked);
-      if (problem) onInvalidFile(problem);
-      else onFileSelect(picked);
+    (list: FileList) => {
+      for (const picked of Array.from(list).slice(0, multiple ? undefined : 1)) {
+        const problem = validateUpload(picked);
+        if (problem) onInvalidFile(`${picked.name}: ${problem}`);
+        else onFileSelect(picked);
+      }
     },
-    [onFileSelect, onInvalidFile]
+    [multiple, onFileSelect, onInvalidFile]
   );
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    if (!disabled) accept(e.dataTransfer.files[0]);
+    if (!disabled) accept(e.dataTransfer.files);
   };
 
   const hiddenInput = (
     <input
       ref={inputRef}
       type="file"
+      multiple={multiple}
       accept={ACCEPTED_EXTENSIONS.join(',')}
       onChange={(e) => {
-        accept(e.target.files?.[0]);
+        if (e.target.files) accept(e.target.files);
         e.target.value = ''; // allow re-picking the same file
       }}
       disabled={disabled}
@@ -134,7 +138,7 @@ export function FileUploadZone({ file, onFileSelect, onClear, onInvalidFile, onP
       </div>
       <div>
         <p className="font-medium text-studywise-gray-900">
-          Drop your notes here, or <span className="text-primary underline underline-offset-2">browse</span>
+          Drop your handouts here, or <span className="text-primary underline underline-offset-2">browse</span>
         </p>
         <p className="mt-1 text-sm text-studywise-gray-500">PDF, DOCX, TXT, Markdown or a photo · up to 20 MB</p>
         <p className="mt-0.5 text-xs text-studywise-gray-400">Scanned handouts and handwritten notes work too (up to 50 pages)</p>

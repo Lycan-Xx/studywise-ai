@@ -201,6 +201,18 @@ export function missingParagraphs(original: string, formatted: string, minShare 
 const MIN_KEPT = 0.75;
 const MAX_ADDED = 0.12;
 
+/** Ionic charges such as ^{3+} or ^-: the letter-based checks can't see the sign */
+const charges = (s: string) => (s.match(/\^\{?\d*[+\-−]\}?/g) ?? []).map((c) => c.replace(/[{}]/g, '').replace('−', '-'));
+
+export function lostCharges(original: string, formatted: string): boolean {
+  const left = charges(formatted);
+  return charges(original).some((c) => {
+    const i = left.indexOf(c);
+    if (i >= 0) left.splice(i, 1);
+    return i < 0;
+  });
+}
+
 // ─── AI formatting ────────────────────────────────────────────────────────────
 
 /** ~2,500 tokens of output per chunk keeps well under the output cap */
@@ -231,6 +243,7 @@ Rewrite the TEXT below as clean Markdown. Rules:
 - Keep EVERY sentence, fact, number, name and example. Do not summarise, shorten, reword, correct or add information.
 - The text was extracted from a PDF or Word file, so words, headings and paragraphs are sometimes glued together ("IntroductionRenewable energy has…") or split across lines. Restore the missing spaces and breaks.
 - Allowed changes: fix broken line wraps and hyphenation; split long paragraphs into short ones (2-4 sentences); turn enumerations into bullet or numbered lists; turn tabular data into a Markdown table; add "### " section headings where the text has a heading-like line or a clear change of topic (max 6 words, using the text's own words); **bold** a key term where it is defined (at most one per paragraph).
+- Copy everything between $ signs exactly as it is.
 - Remove page furniture only: page numbers, repeated running headers/footers, "Page 3 of 10".
 - Do not add the module title as a heading, but keep any text that follows it (an introduction often starts right after the title). Use only ### and #### headings. No code fences, no HTML, no emoji.
 ${part.n === 1 ? '- Also give 3-5 key points: one short sentence each, the most important ideas of this text, using its own facts.\n' : '- "keyPoints": [] for this part.\n'}
@@ -274,6 +287,7 @@ async function formatOnce(prompt: string, original: string): Promise<Attempt> {
       missing,
     };
   }
+  if (lostCharges(original, md)) return { ok: false, reason: 'a charge sign was lost', missing: [] };
   return { ok: true, md, reply };
 }
 

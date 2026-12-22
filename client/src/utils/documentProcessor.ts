@@ -184,7 +184,9 @@ export class DocumentProcessor {
       } else {
         // Numbered section: "1.", "2.1", "1.2.3  Title"
         const numberedMatch = trimmed.match(/^(\d+(?:\.\d+)*)\s{1,4}([A-Z].{2,60})$/);
-        if (numberedMatch) {
+        // A numbered list item is not a heading: it ends like a sentence, or
+        // ("2 …") sits in a document that already marks headings with #
+        if (numberedMatch && !/[.,;:]$/.test(trimmed) && (numberedMatch[1].includes('.') || !/^#{1,3}\s+\S/m.test(text))) {
           const dots = (numberedMatch[1].match(/\./g) || []).length;
           headings.push({ text: trimmed, level: Math.min(dots + 1, 3), position: offset });
         }

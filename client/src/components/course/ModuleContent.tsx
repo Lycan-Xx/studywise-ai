@@ -1,5 +1,10 @@
+import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import { ApiService } from '../../services/apiService';
+import { ComplexStructures } from './ComplexStructures';
+import { MathText } from '@/components/MathText';
 import remarkGfm from 'remark-gfm';
+import { remarkMathPlugins, rehypeMathPlugins } from '@/lib/math';
 import { Button } from '../ui/button';
 import { ChevronLeft, ChevronRight, GraduationCap, Lightbulb, Loader2, PlayCircle } from 'lucide-react';
 import type { Module } from '../../stores/useCourseStore';
@@ -42,8 +47,26 @@ export function ModuleContent({
   const isFirst = moduleIndex === 0;
   const isLast = moduleIndex === totalModules - 1;
   const tested = !!score && score.attempts > 0;
+  const [study, setStudy] = useState<{ id: string; on: boolean; text?: string; busy?: boolean; error?: string }>({ id: module.id, on: false });
+  // State belongs to one module; another module starts on the original
+  const view = study.id === module.id ? study : { id: module.id, on: false };
+  const studyText = view.text ?? module.study_content;
+  const openStudy = async () => {
+    const id = module.id;
+    if (studyText) return setStudy({ id, on: true, text: studyText });
+    setStudy({ id, on: true, busy: true });
+    // Ignore a reply that arrives after the student moved to another module
+    const finish = (next: { text?: string; error?: string }) =>
+      setStudy((s) => (s.id === id ? { ...s, busy: false, ...next } : s));
+    try {
+      finish({ text: await ApiService.getStudyView((module as any).course_id, id) });
+    } catch (err) {
+      finish({ error: err instanceof Error ? err.message : 'Could not build the study view.' });
+    }
+  };
   // Formatted Markdown when ready; a tidied version of the raw text until then
-  const text = withoutLeadingTitle(module.formatted_content || module.display_content || module.content || '', module.title);
+  const original = withoutLeadingTitle(module.formatted_content || module.display_content || module.content || '', module.title);
+  const text = view.on && studyText ? studyText : original;
   const keyPoints = Array.isArray(module.key_points) ? module.key_points : [];
 
   return (
@@ -74,16 +97,32 @@ export function ModuleContent({
             {keyPoints.map((point, i) => (
               <li key={i} className="flex gap-2.5 leading-relaxed">
                 <span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary" aria-hidden="true" />
-                <span>{point}</span>
+                <span><MathText>{point}</MathText></span>
               </li>
             ))}
           </ul>
         </aside>
       )}
 
+      <div className="mb-6 flex gap-2" role="group" aria-label="Reading view">
+        <Button size="sm" variant={view.on ? 'outline' : 'default'} aria-pressed={!view.on} onClick={() => setStudy({ ...view, on: false })}>
+          Original
+        </Button>
+        <Button size="sm" variant={view.on ? 'default' : 'outline'} aria-pressed={view.on} disabled={view.busy} onClick={openStudy}>
+          {view.busy && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+          Study view
+        </Button>
+      </div>
+      {view.on && (
+        <p className="mb-4 text-xs text-studywise-gray-500" aria-live="polite">
+          {view.error ?? (view.busy ? 'Building the study view. You can keep reading below.' : 'AI-restructured. Check anything important against the original.')}
+        </p>
+      )}
+
       <div className="mb-12">
         <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
+          remarkPlugins={[remarkGfm, ...remarkMathPlugins]}
+          rehypePlugins={rehypeMathPlugins}
           components={{
             h1: ({ children }) => (
               <h2 className="text-2xl font-bold text-studywise-gray-900 mt-8 mb-3 leading-tight">{children}</h2>
@@ -162,6 +201,8 @@ export function ModuleContent({
           {text}
         </ReactMarkdown>
       </div>
+
+      <ComplexStructures key={module.id} text={original} />
 
       {/* Test this module */}
       <section className="rounded-xl border border-studywise-gray-200 bg-white p-6 sm:flex sm:items-center sm:justify-between sm:gap-6">

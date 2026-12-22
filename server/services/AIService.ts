@@ -1,4 +1,5 @@
 // Ensure environment variables are loaded first
+import { escapeLatexInJson } from '../lib/latexJson.js';
 import "../config.js";
 import { recordAiCall } from '../lib/usage.js';
 
@@ -46,6 +47,8 @@ export interface ExamPattern {
   styleNotes?: string;
   /** The course modules were written by the AI from the paper's topics */
   generatedNotes?: boolean;
+  /** Which module covers which paper topic (see topicWeights.ts) */
+  mapping?: { signature: string; byModule: Record<string, number>; uncovered: string[] };
 }
 
 interface GenerateQuestionsOptions {
@@ -911,6 +914,8 @@ REQUIREMENTS:
 - Include exact source text that supports each answer
 - Do NOT hallucinate facts — only use information present in the content above
 ${focus ? `- Focus areas: ${focus}` : ""}
+- Write chemical formulas and equations as LaTeX between $ signs.
+${options.avoidQuestions?.length ? `- Do not repeat or reword these questions:\n${options.avoidQuestions.slice(-80).join("\n")}` : ""}
 ${instructions ? `- The student's notes about this course (follow them where the content allows, e.g. the exam's style or what the lecturer stresses; never ask about anything not in the content): ${instructions}` : ""}
 
 RESPONSE FORMAT — Return valid JSON only (no markdown, no preamble):
@@ -963,8 +968,9 @@ Generate ${questionCount} questions now:`;
       : "";
 
     const avoid = [
+      // Already written for this exam first, so the 80-item cap never drops them
+      ...(options.avoidQuestions ?? []).slice(-40),
       ...(pattern?.originalQuestions ?? []),
-      ...(options.avoidQuestions ?? []),
     ]
       .map((q) => (typeof q === "string" ? q.replace(/\s+/g, " ").trim() : ""))
       .filter(Boolean)
@@ -1046,7 +1052,7 @@ Generate exactly ${targetCount} questions now:`;
     if (startIdx === -1) throw new Error("No JSON found in AI response");
 
     try {
-      return JSON.parse(jsonText.substring(startIdx, endIdx));
+      return JSON.parse(escapeLatexInJson(jsonText.substring(startIdx, endIdx)));
     } catch (e) {
       console.error("JSON parse failed. Preview:", jsonText.substring(startIdx, startIdx + 300));
       throw new Error(`Invalid JSON from AI: ${e instanceof Error ? e.message : e}`);

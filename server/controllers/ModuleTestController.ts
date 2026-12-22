@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { supabase } from '../lib/supabase';
 import { aiService, AIUnavailableError, type ExamPattern } from '../services/AIService';
+import { questionSettings, DEFAULT_EXAM_QUESTIONS } from '../services/questionSettings.js';
+import { generateExamQuestions } from '../services/examGeneration.js';
 import { analyseTest } from '../services/analysis/TestAnalysis.js';
 
 export class ModuleTestController {
@@ -16,20 +18,6 @@ export class ModuleTestController {
       if (!userId) {
         return res.status(401).json({ message: 'Unauthorized' });
       }
-
-      // Get user preferences (with fallback to defaults)
-      const { data: profile, error: profileError } = await supabase
-        .from('user_profiles')
-        .select('default_question_type, default_difficulty, default_questions_per_module')
-        .eq('id', userId)
-        .single();
-
-      // Use defaults if profile is missing
-      const preferences = profile || {
-        default_question_type: 'mcq',
-        default_difficulty: 'medium',
-        default_questions_per_module: 5
-      };
 
       // Verify course ownership before accessing module
       const { data: course, error: courseError } = await supabase
@@ -61,6 +49,7 @@ export class ModuleTestController {
       console.log(`✅ Module found: ${module.title}. Parsing preferences...`);
 
       // Generate questions using AI
+      const settings = await questionSettings(courseId, userId);
       const pattern = (course.exam_pattern ?? null) as ExamPattern | null;
       // A past paper's type mix wins; otherwise follow the student's preference
       const patternTypes = pattern
@@ -68,16 +57,12 @@ export class ModuleTestController {
         : [];
       const questionTypes = patternTypes.length
         ? patternTypes
-        : preferences.default_question_type === 'mixed'
-        ? ['multiple-choice', 'true-false']
-        : preferences.default_question_type === 'mcq'
-        ? ['multiple-choice']
-        : ['true-false'];
+        : settings.types;
 
       const aiResponse = await aiService.generateQuestions({
         content: module.content,
-        difficulty: preferences.default_difficulty,
-        questionCount: preferences.default_questions_per_module,
+        difficulty: settings.difficulty,
+        questionCount: settings.perModule,
         questionTypes,
         instructions: course.user_context,
         // For a module quiz the pattern shapes style and types, not the whole-exam structure
@@ -94,8 +79,8 @@ export class ModuleTestController {
           course_id: courseId,
           user_id: userId,
           question_count: aiResponse.questions.length,
-          question_type: preferences.default_question_type,
-          difficulty: preferences.default_difficulty,
+          question_type: settings.type,
+          difficulty: settings.difficulty,
           status: 'generated',
         })
         .select()
@@ -178,18 +163,6 @@ export class ModuleTestController {
         return res.status(401).json({ message: 'Unauthorized' });
       }
 
-      // Get user preferences (with fallback to defaults)
-      const { data: profile } = await supabase
-        .from('user_profiles')
-        .select('default_question_type, default_difficulty')
-        .eq('id', userId)
-        .single();
-
-      const preferences = profile || {
-        default_question_type: 'mcq',
-        default_difficulty: 'medium'
-      };
-
       // Get course metadata (no longer need source_content — we sample per module instead)
       const { data: course } = await supabase
         .from('courses')
@@ -202,27 +175,10 @@ export class ModuleTestController {
         return res.status(404).json({ message: 'Course not found' });
       }
 
-      // FIX 3: Generate exam questions proportionally from every module instead of dumping the
-      // entire raw source_content into a single AI call.
-      //
-      // Why the old approach was bad:
-      //   - Sending 60 K+ chars of raw source in one shot biases the model toward content it
-      //     reads first (primacy/recency effect), so early modules were over-represented.
-      //   - It was the most expensive single API call in the whole pipeline.
-      //
-      // New approach: fetch all modules → generate ceil(20 / N) questions per module in
-      // parallel → shuffle → trim to 20. This guarantees proportional coverage at lower cost.
-      // When the course has a past-paper pattern, the paper's structure takes priority
-      // and one pattern-guided call covers the combined modules instead.
-
-      const EXAM_TOTAL = 20;
+      // Questions are spread across every module (or, with a past paper,
+      // follow its section mix), in calls small enough to finish (examPlan).
+      const settings = await questionSettings(courseId, userId);
       const pattern = (course.exam_pattern ?? null) as ExamPattern | null;
-
-      const preferenceTypes = preferences.default_question_type === 'mixed'
-        ? ['multiple-choice', 'true-false']
-        : preferences.default_question_type === 'mcq'
-        ? ['multiple-choice']
-        : ['true-false'];
 
       const { data: modules, error: modulesError } = await supabase
         .from('modules')
@@ -234,68 +190,20 @@ export class ModuleTestController {
         return res.status(404).json({ message: 'No modules found for this course' });
       }
 
-      let examQuestions: any[];
+      // The student's number wins over the past paper's total
+      const total =
+        settings.examCount ??
+        (pattern && pattern.totalQuestions > 0 ? Math.min(pattern.totalQuestions, 60) : DEFAULT_EXAM_QUESTIONS);
 
-      if (pattern) {
-        // Follow the paper's exact section structure, types and counts, using
-        // the whole course's material as the source of fresh questions.
-        const totalFromPattern =
-          pattern.totalQuestions > 0 ? Math.min(Math.max(pattern.totalQuestions, 1), 60) : EXAM_TOTAL;
-        const patternTypes = Array.from(new Set(pattern.sections.map((s) => s.questionType)));
-        const questionTypes = patternTypes.length ? patternTypes : preferenceTypes;
-        const combined = modules.map((m) => `## ${m.title}\n${m.content}`).join('\n\n');
-
-        console.log(
-          `📝 Pattern-guided exam: ${totalFromPattern} questions in ${pattern.sections.length} section(s) ` +
-            `from ${modules.length} module(s)`
-        );
-
-        const response = await aiService.generateQuestions({
-          content: combined,
-          difficulty: preferences.default_difficulty,
-          questionCount: totalFromPattern,
-          questionTypes,
-          subject: course.title,
-          instructions: course.user_context,
-          pattern,
-          patternMode: 'structure',
-          avoidQuestions: pattern.originalQuestions,
-        });
-        examQuestions = response.questions;
-      } else {
-        const questionsPerModule = Math.ceil(EXAM_TOTAL / modules.length);
-
-        console.log(
-          `📝 Exam generation: ${modules.length} modules × ~${questionsPerModule} questions each → trim to ${EXAM_TOTAL}`
-        );
-
-        // Run all module question-generation calls in parallel to keep latency low
-        const perModuleResults = await Promise.allSettled(
-          modules.map((mod) =>
-            aiService.generateQuestions({
-              content: mod.content,
-              difficulty: preferences.default_difficulty,
-              questionCount: questionsPerModule,
-              questionTypes: preferenceTypes,
-              subject: mod.title, // scopes the AI to the module's topic
-              instructions: course.user_context,
-            })
-          )
-        );
-
-        // Collect all questions; log any per-module failures but don't abort the whole exam
-        const allQuestions: any[] = [];
-        perModuleResults.forEach((result, idx) => {
-          if (result.status === 'fulfilled') {
-            allQuestions.push(...result.value.questions);
-          } else {
-            console.warn(`⚠️  Module ${modules[idx].title} question generation failed:`, result.reason);
-          }
-        });
-
-        // Shuffle for variety then cap to EXAM_TOTAL
-        examQuestions = allQuestions.sort(() => Math.random() - 0.5).slice(0, EXAM_TOTAL);
-      }
+      const examQuestions = await generateExamQuestions({
+        courseId,
+        total,
+        modules,
+        pattern,
+        settings,
+        subject: course.title,
+        instructions: course.user_context,
+      });
 
       if (examQuestions.length === 0) {
         throw new AIUnavailableError(
@@ -312,8 +220,8 @@ export class ModuleTestController {
           user_id: userId,
           course_id: courseId,
           question_count: aiResponse.questions.length,
-          question_type: preferences.default_question_type,
-          difficulty: preferences.default_difficulty,
+          question_type: settings.type,
+          difficulty: settings.difficulty,
           status: 'generated',
           is_exam: true
         })

@@ -82,6 +82,15 @@ export interface CourseSettings {
   title: string;
   user_context: string;
   module_length: ModuleLength;
+  /** Null until migration 20261221120000 is applied */
+  questions: {
+    question_type: 'mcq' | 'true_false' | 'mixed' | null;
+    difficulty: 'easy' | 'medium' | 'hard' | null;
+    questions_per_module: number | null;
+    exam_question_count: number | null;
+  } | null;
+  paper_gaps?: string[] | null;
+  question_defaults: { type: 'mcq' | 'true_false' | 'mixed'; difficulty: 'easy' | 'medium' | 'hard'; per_module: number };
   /** The instructions changed since the modules were built */
   instructions_changed: boolean;
   sources: CourseSource[];
