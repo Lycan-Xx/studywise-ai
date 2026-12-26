@@ -16,6 +16,7 @@ import {
   type HeadingDetectionMethod,
   type ModuleLength,
 } from "./moduleSplitter.js";
+import type { CourseProgress } from "./CourseProgress.js";
 
 export type PatternQuestionType = "multiple-choice" | "true-false";
 
@@ -1439,6 +1440,7 @@ Return a JSON object only: {"notes": "<the complete Markdown notes string>"}. No
     detectedHeadings?: HeadingHint[];
     headingDetectionMethod?: HeadingDetectionMethod;
     moduleLength?: ModuleLength;
+    onProgress?: (progress: CourseProgress) => void;
   }): Promise<Array<{
     course_id: string;
     title: string;
@@ -1459,6 +1461,7 @@ Return a JSON object only: {"notes": "<the complete Markdown notes string>"}. No
     const untitled = sections
       .map((s, i) => ({ index: i, content: s.content }))
       .filter((_, i) => !sections[i].title);
+    options.onProgress?.({ kind: "split", modules: sections.length, untitled: untitled.length });
 
     let generated: string[] = [];
     if (untitled.length > 0) {
@@ -1471,6 +1474,7 @@ Return a JSON object only: {"notes": "<the complete Markdown notes string>"}. No
     untitled.forEach((u, j) => {
       sections[u.index].title = generated[j] || `Part ${u.index + 1}`;
     });
+    options.onProgress?.({ kind: "titled", modules: sections.length });
 
     const modules = sections.map((s, i) => {
       const words = s.content.split(/\s+/).filter(Boolean).length;

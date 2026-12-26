@@ -22,6 +22,8 @@ export interface IngestProgress {
   ocrTotal: number;
   ocrDone: number;
   failed: number;
+  /** Scanned pages already read on an earlier attempt (continuing an interrupted upload) */
+  resumedPages?: number;
 }
 
 export interface IngestResult {
@@ -41,11 +43,12 @@ class HttpError extends Error {
   }
 }
 
-async function call<T>(method: 'post' | 'put', url: string, body: unknown): Promise<T> {
+async function call<T>(method: 'post' | 'put', url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
-    res = method === 'post' ? await ApiService.post(url, body) : await ApiService.put(url, body);
-  } catch {
+    res = method === 'post' ? await ApiService.post(url, body, { signal }) : await ApiService.put(url, body, { signal });
+  } catch (err) {
+    if (signal?.aborted) throw err; // cancelled by the student: stop, don't retry
     throw new HttpError('Network error', 0, true); // offline / connection dropped
   }
   if (res.ok) return res.json();
@@ -72,7 +75,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export async function ingestDocument(
   doc: PreparedDocument,
-  opts: { handwritten?: boolean; onProgress?: (p: IngestProgress) => void } = {}
+  opts: { handwritten?: boolean; signal?: AbortSignal; onProgress?: (p: IngestProgress) => void } = {}
 ): Promise<IngestResult> {
   if (doc.totalPages > MAX_SCANNED_PAGES) {
     throw new Error(
@@ -80,6 +83,7 @@ export async function ingestDocument(
     );
   }
 
+  const signal = opts.signal;
   const job = await call<{
     jobId: string;
     resumed: boolean;
@@ -91,18 +95,20 @@ export async function ingestDocument(
     totalPages: doc.totalPages,
     handwritten: !!opts.handwritten,
     textPages: Array.from(doc.textPages, ([page, text]) => ({ page, text })),
-  });
+  }, signal);
 
   // On resume, skip pages the server already has
   const alreadyDone = new Set(job.pages.filter((p) => p.status === 'done').map((p) => p.page_number));
   const todo = doc.imagePages.filter((n) => !alreadyDone.has(n));
 
+  const resumedPages = doc.imagePages.length - todo.length;
   const progress: IngestProgress = {
     total: doc.totalPages,
     done: doc.totalPages - todo.length,
     ocrTotal: doc.imagePages.length,
-    ocrDone: doc.imagePages.length - todo.length,
+    ocrDone: resumedPages,
     failed: 0,
+    ...(resumedPages > 0 ? { resumedPages } : {}),
   };
   opts.onProgress?.({ ...progress });
 
@@ -111,6 +117,7 @@ export async function ingestDocument(
 
   const readPage = async (pageNumber: number) => {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      if (signal?.aborted) return false;
       try {
         // Re-render on each attempt rather than keeping images in memory
         const image = await doc.renderPage(pageNumber);
@@ -119,9 +126,10 @@ export async function ingestDocument(
         }
         await call('put', `/api/ingest/jobs/${job.jobId}/pages/${pageNumber}`, {
           image: { base64: image.base64, mimeType: image.mimeType },
-        });
+        }, signal);
         return true;
       } catch (err) {
+        if (signal?.aborted) return false;
         const e = err instanceof HttpError ? err : new HttpError(String((err as Error)?.message ?? err), 0, false);
         // Auth/limit/not-found errors won't get better by retrying: stop the whole job
         if ([401, 403, 404, 409].includes(e.status)) {
@@ -140,9 +148,10 @@ export async function ingestDocument(
 
   await Promise.all(
     Array.from({ length: Math.min(CONCURRENCY, todo.length) }, async () => {
-      while (!fatal && next < todo.length) {
+      while (!fatal && !signal?.aborted && next < todo.length) {
         const pageNumber = todo[next++];
         const ok = await readPage(pageNumber);
+        if (signal?.aborted) return;
         if (ok) {
           progress.done++;
           progress.ocrDone++;
@@ -154,7 +163,8 @@ export async function ingestDocument(
     })
   );
 
+  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
   if (fatal) throw fatal;
 
-  return call<IngestResult>('post', `/api/ingest/jobs/${job.jobId}/complete`, {});
+  return call<IngestResult>('post', `/api/ingest/jobs/${job.jobId}/complete`, {}, signal);
 }

@@ -3,6 +3,7 @@ import { devtools } from 'zustand/middleware';
 import { ApiService } from '../services/apiService';
 import { queryClient } from '../lib/queryClient';
 import { applyCourseChange, queryKeys, refreshCourse, type ModuleLength } from '../lib/queries';
+import type { CourseProgress } from '../lib/realtime';
 
 interface CourseBundle {
   course: Course;
@@ -95,6 +96,64 @@ export interface SourceProgress {
   ocr?: IngestProgress | null;
 }
 
+export type GenerationFileStatus = 'pending' | 'reading' | 'ocr' | 'ready' | 'organizing' | 'done' | 'failed';
+
+/** One file in the "Creating your course" run */
+export interface GenerationFile {
+  name: string;
+  /** A past question paper (sorted after notes) */
+  pastPaper: boolean;
+  status: GenerationFileStatus;
+  /** Which step the file stopped at, when it failed */
+  failedStage?: 'read' | 'ocr' | 'organize';
+  /** Pages (paged files), words and headings found while reading */
+  pages?: number;
+  words?: number;
+  headings?: number;
+  /** Scanned pages: progress while reading, totals afterwards */
+  ocr?: IngestProgress | null;
+  /** Scanned pages that couldn't be read */
+  ocrFailed?: number;
+  /** What the organising step produced */
+  modules?: number;
+  /** Latest progress message from the server while this file is organised */
+  progress?: CourseProgress | null;
+  error?: string;
+}
+
+/** What the "Creating your course" overlay shows */
+export interface GenerationRun {
+  startedAt: number;
+  files: GenerationFile[];
+  /** The file being worked on */
+  current: number;
+  status: 'running' | 'failed';
+  error?: string;
+  /** Ties the server's progress messages to the file being organised */
+  token: string | null;
+}
+
+/** The request in flight while reading files, so Cancel can stop it */
+let generationAbort: AbortController | null = null;
+
+function abortError(): Error {
+  return new DOMException('Cancelled', 'AbortError');
+}
+
+function isAbortError(error: unknown): boolean {
+  return !!error && typeof error === 'object' && (error as { name?: string }).name === 'AbortError';
+}
+
+function newToken(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function countWords(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
 export interface AddSourceOutcome {
   modulesAdded: number;
   totalModules: number;
@@ -128,10 +187,8 @@ interface CourseState {
   
   // Loading states
   isGenerating: boolean;
-  /** Which part of course generation is running (drives the progress overlay) */
-  generationStage: GenerationStage | null;
-  /** Page progress while scanned pages are being read */
-  ocrProgress: IngestProgress | null;
+  /** The current "Creating your course" run (drives the progress overlay) */
+  generation: GenerationRun | null;
   /** Something the student should know about the last generated course (e.g. unreadable pages) */
   generationNotice: string | null;
   isLoadingCourse: boolean;
@@ -143,11 +200,15 @@ interface CourseState {
   setModules: (modules: Module[]) => void;
   setGenerating: (isGenerating: boolean) => void;
   setGenerationError: (error: string | null) => void;
+  /** A progress message from the server for the file being organised */
+  updateGenerationProgress: (token: string, progress: CourseProgress) => void;
+  /** Stop reading files (pages already read are kept for the next attempt) */
+  cancelGeneration: () => void;
+  /** Close the overlay after a failure, keeping the chosen files */
+  dismissGeneration: () => void;
   
   // API actions
   generateCourse: (items: UploadItem[], context?: string) => Promise<Course>;
-  /** The file being read while a course is created */
-  currentFile: string | null;
   clearGenerationNotice: () => void;
   loadCourse: (courseId: string) => Promise<void>;
   /** Re-fetch modules without a loading state (formatted text arriving) */
@@ -183,10 +244,8 @@ export const useCourseStore = create<CourseState>()(
       currentModule: null,
       modules: [],
       isGenerating: false,
-      generationStage: null,
-      ocrProgress: null,
+      generation: null,
       generationNotice: null,
-      currentFile: null,
       isLoadingCourse: false,
       generationError: null,
 
@@ -202,56 +261,163 @@ export const useCourseStore = create<CourseState>()(
       
       setGenerationError: (error) => set({ generationError: error }),
 
+      updateGenerationProgress: (token, progress) =>
+        set((state) => {
+          const generation = state.generation;
+          if (!generation || generation.status !== 'running' || generation.token !== token) return {};
+          return {
+            generation: {
+              ...generation,
+              files: generation.files.map((f, i) => (i === generation.current ? { ...f, progress } : f)),
+            },
+          };
+        }),
+
+      cancelGeneration: () => {
+        const generation = get().generation;
+        const file = generation?.files[generation.current];
+        // Once modules are being made the server finishes regardless, so only reading can be stopped
+        if (!generation || generation.status !== 'running' || !file || (file.status !== 'reading' && file.status !== 'ocr')) return;
+        generationAbort?.abort();
+        generationAbort = null;
+        set({ isGenerating: false, generation: null, generationError: null });
+      },
+
+      dismissGeneration: () => {
+        if (get().isGenerating) return;
+        set({ generation: null, generationError: null });
+      },
+
       generateCourse: async (items: UploadItem[], context?: string) => {
-        set({ isGenerating: true, generationStage: 'reading', generationError: null, generationNotice: null, ocrProgress: null });
+        // Notes before past papers: the first file names the course
+        const ordered = [...items].sort((a, b) => Number(!!a.pastPaper) - Number(!!b.pastPaper));
+        const abort = new AbortController();
+        generationAbort = abort;
+
+        set({
+          isGenerating: true,
+          generationError: null,
+          generationNotice: null,
+          generation: {
+            startedAt: Date.now(),
+            files: ordered.map((item) => ({ name: item.file.name, pastPaper: !!item.pastPaper, status: 'pending' })),
+            current: 0,
+            status: 'running',
+            token: null,
+          },
+        });
+
+        const patchFile = (index: number, patch: Partial<GenerationFile>, run: Partial<GenerationRun> = {}) =>
+          set((state) => {
+            const generation = state.generation;
+            if (!generation) return {};
+            return {
+              generation: {
+                ...generation,
+                ...run,
+                files: generation.files.map((f, i) => (i === index ? { ...f, ...patch } : f)),
+              },
+            };
+          });
 
         try {
-          // Notes before past papers: the first file names the course
-          const ordered = [...items].sort((a, b) => Number(!!a.pastPaper) - Number(!!b.pastPaper));
-
           // Read every file before creating anything, so a bad file leaves no half-built course.
           // PDFs and photos are split into pages; scanned pages are read by AI.
           const notices: string[] = [];
           const read: Array<UploadItem & { processed: ProcessedDocument }> = [];
-          for (const item of ordered) {
-            set({ currentFile: item.file.name, generationStage: 'reading', ocrProgress: null });
-            const { processed, notice } = await extractFileContent(item.file, item, {
-              onOcrStart: (progress) => set({ generationStage: 'ocr', ocrProgress: progress }),
-              onOcrProgress: (progress) => set({ ocrProgress: progress }),
+          for (let i = 0; i < ordered.length; i++) {
+            const item = ordered[i];
+            if (abort.signal.aborted) throw abortError();
+            patchFile(i, { status: 'reading', progress: null }, { current: i, token: null });
+            const { processed, notice, stats } = await extractFileContent(item.file, item, {
+              signal: abort.signal,
+              onOcrStart: (progress) => patchFile(i, { status: 'ocr', ocr: progress, pages: progress.total }),
+              onOcrProgress: (progress) => patchFile(i, { status: 'ocr', ocr: progress, pages: progress.total }),
             });
             if (notice) notices.push(ordered.length > 1 ? `${item.file.name}: ${notice}` : notice);
+            patchFile(i, {
+              status: 'ready',
+              pages: stats.pages,
+              words: countWords(processed.text),
+              headings: processed.headings.length,
+              ocr: stats.ocr ?? null,
+              ocrFailed: stats.ocrFailed ?? 0,
+            });
             read.push({ ...item, processed });
           }
 
-          const payload = ({ file, processed, pastPaper }: (typeof read)[number]) => ({
+          const payload = ({ file, processed, pastPaper }: (typeof read)[number], progressId: string) => ({
             filename: file.name,
             content: processed.text,
             fileType: getFileType(file.name),
             detectedHeadings: processed.headings,
             headingDetectionMethod: processed.detectionMethod,
             sourceKind: (pastPaper ? 'past_paper' : 'notes') as 'past_paper' | 'notes',
+            progressId,
           });
 
+          // Cancel can land while the last file is still being processed locally
+          if (abort.signal.aborted) throw abortError();
+
           const [first, ...rest] = read;
-          set({ generationStage: 'organizing', currentFile: first.file.name, ocrProgress: null });
-          let course = await ApiService.generateCourse({ ...payload(first), userContext: context || '' });
+          const firstToken = newToken();
+          patchFile(0, { status: 'organizing', progress: null }, { current: 0, token: firstToken });
+          let course = await ApiService.generateCourse({ ...payload(first, firstToken), userContext: context || '' });
+          patchFile(0, {
+            status: 'done',
+            modules: typeof course.total_modules === 'number' ? course.total_modules : undefined,
+            progress: null,
+          });
 
           // The others are added as further sources, in order
-          for (const item of rest) {
-            set({ currentFile: item.file.name });
+          for (let i = 1; i < read.length; i++) {
+            const item = read[i];
+            const token = newToken();
+            patchFile(i, { status: 'organizing', progress: null }, { current: i, token });
             try {
-              ({ course } = await ApiService.addCourseSource(course.id, payload(item)));
+              const result = await ApiService.addCourseSource(course.id, payload(item, token));
+              if (result?.course) course = result.course;
+              patchFile(i, {
+                status: 'done',
+                modules: typeof result?.outcome?.modulesAdded === 'number' ? result.outcome.modulesAdded : undefined,
+                progress: null,
+              });
             } catch (error) {
-              notices.push(`${item.file.name} was not added (${error instanceof Error ? error.message : 'unknown error'}). Add it from course settings.`);
+              const message = error instanceof Error ? error.message : 'unknown error';
+              notices.push(`${item.file.name} was not added (${message}). Add it from course settings.`);
+              patchFile(i, { status: 'failed', failedStage: 'organize', error: message, progress: null });
             }
           }
 
-          set({ currentCourse: course, isGenerating: false, generationStage: null, ocrProgress: null, currentFile: null, generationNotice: notices.join(' ') || null });
+          generationAbort = null;
+          set({ currentCourse: course, isGenerating: false, generation: null, generationNotice: notices.join(' ') || null });
           refreshCourse(); // the library and scores now include it
           return course;
         } catch (error) {
+          generationAbort = null;
+          if (isAbortError(error) || abort.signal.aborted) {
+            set({ isGenerating: false, generation: null });
+            throw error;
+          }
           const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-          set({ generationError: errorMessage, isGenerating: false, generationStage: null, ocrProgress: null, currentFile: null });
+          set((state) => {
+            const generation = state.generation;
+            if (!generation) return { generationError: errorMessage, isGenerating: false };
+            const current = generation.files[generation.current];
+            const failedStage = current?.status === 'ocr' ? 'ocr' : current?.status === 'organizing' ? 'organize' : 'read';
+            return {
+              isGenerating: false,
+              generationError: errorMessage,
+              generation: {
+                ...generation,
+                status: 'failed',
+                error: errorMessage,
+                files: generation.files.map((f, i) =>
+                  i === generation.current ? { ...f, status: 'failed', failedStage, error: errorMessage } : f
+                ),
+              },
+            };
+          });
           throw error;
         }
       },
@@ -400,8 +566,7 @@ export const useCourseStore = create<CourseState>()(
         currentModule: null,
         modules: [],
         isGenerating: false,
-        generationStage: null,
-        ocrProgress: null,
+        generation: null,
         generationNotice: null,
         isLoadingCourse: false,
         generationError: null,
@@ -483,23 +648,40 @@ function ingestNotice(result: IngestResult): string | null {
   return parts.length ? parts.join(' ') : null;
 }
 
+interface ExtractedFile {
+  processed: ProcessedDocument;
+  notice: string | null;
+  stats: {
+    /** Paged documents (PDF, photos) */
+    pages?: number;
+    /** Scanned pages read, when there were any */
+    ocr?: IngestProgress | null;
+    ocrFailed?: number;
+  };
+}
+
 async function extractFileContent(
   file: File,
   options: GenerateOptions,
-  hooks: { onOcrStart: (p: IngestProgress) => void; onOcrProgress: (p: IngestProgress) => void }
-): Promise<{ processed: ProcessedDocument; notice: string | null }> {
+  hooks: {
+    signal?: AbortSignal;
+    onOcrStart: (p: IngestProgress) => void;
+    onOcrProgress: (p: IngestProgress) => void;
+  }
+): Promise<ExtractedFile> {
   const paged = isImageFile(file) || file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
   if (!paged) {
+    if (hooks.signal?.aborted) throw abortError();
     const result = await DocumentProcessor.processFile(file);
     if (!result) throw new Error('Failed to extract file content');
-    return { processed: result, notice: null };
+    return { processed: result, notice: null, stats: {} };
   }
 
   const doc = await prepareDocument([file]);
   try {
     if (doc.imagePages.length === 0) {
       // Every page has a text layer: no AI reading needed
-      return { processed: withHeadings(joinTextPages(doc)), notice: null };
+      return { processed: withHeadings(joinTextPages(doc)), notice: null, stats: { pages: doc.totalPages } };
     }
     const start: IngestProgress = {
       total: doc.totalPages,
@@ -509,8 +691,21 @@ async function extractFileContent(
       failed: 0,
     };
     hooks.onOcrStart(start);
-    const result = await ingestDocument(doc, { handwritten: options.handwritten, onProgress: hooks.onOcrProgress });
-    return { processed: withHeadings(result.text), notice: ingestNotice(result) };
+    if (hooks.signal?.aborted) throw abortError();
+    let ocr: IngestProgress = start;
+    const result = await ingestDocument(doc, {
+      handwritten: options.handwritten,
+      signal: hooks.signal,
+      onProgress: (progress) => {
+        ocr = progress;
+        hooks.onOcrProgress(progress);
+      },
+    });
+    return {
+      processed: withHeadings(result.text),
+      notice: ingestNotice(result),
+      stats: { pages: doc.totalPages, ocr, ocrFailed: result.failedPages.length },
+    };
   } finally {
     doc.close();
   }

@@ -21,6 +21,7 @@ import { RebuildError, rebuildStatus } from './CourseRebuild.js';
 import { refreshWeights } from './topicWeights.js';
 import { buildPastPaperModules, mergePatterns, readPaperPattern, saveExamPattern } from './PastPaper.js';
 import type { ExamPattern } from './AIService.js';
+import type { CourseProgress } from './CourseProgress.js';
 
 const log = createLogger('sources');
 
@@ -146,7 +147,12 @@ export interface AddOutcome {
   totalModules: number;
 }
 
-export async function addSource(courseId: string, userId: string, source: NewSource): Promise<AddOutcome> {
+export async function addSource(
+  courseId: string,
+  userId: string,
+  source: NewSource,
+  onProgress?: (progress: CourseProgress) => void
+): Promise<AddOutcome> {
   const { data: course, error: courseError } = await supabase
     .from('courses')
     .select('id, user_context, module_length, exam_pattern')
@@ -175,7 +181,7 @@ export async function addSource(courseId: string, userId: string, source: NewSou
 
   if (source.kind === 'past_paper' && sources.some((s) => s.kind !== 'past_paper')) {
     // The course has handouts: the paper only sets the exam style and topic weights
-    const next = await readPaperPattern(source.content, source.filename);
+    const next = await readPaperPattern(source.content, source.filename, onProgress);
     pattern = mergePatterns(course.exam_pattern as ExamPattern | null, next);
     pattern.generatedNotes = !!(course.exam_pattern as ExamPattern | null)?.generatedNotes;
     parts = [];
@@ -186,6 +192,7 @@ export async function addSource(courseId: string, userId: string, source: NewSou
       content: source.content,
       filename: source.filename,
       context: course.user_context,
+      onProgress,
     });
     pattern = mergePatterns(course.exam_pattern as ExamPattern | null, paper.pattern);
     parts = paper.modules;
@@ -197,6 +204,7 @@ export async function addSource(courseId: string, userId: string, source: NewSou
       detectedHeadings: source.detected_headings as any,
       headingDetectionMethod: source.heading_detection_method as any,
       moduleLength,
+      onProgress,
     });
   }
 

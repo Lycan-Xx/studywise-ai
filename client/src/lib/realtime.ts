@@ -17,8 +17,19 @@ import { supabase } from './supabase';
 export type LiveEvent =
   | { type: 'module_formatted'; courseId: string; moduleId: string; status: string }
   | { type: 'analysis_ready'; testId: string; resultId: string; status: string }
+  | { type: 'course_progress'; courseId: string; progressId: string; progress: CourseProgress }
   /** (Re)connected: anything that happened while disconnected was missed */
   | { type: 'connected' };
+
+/**
+ * What the server is doing while it makes a course's modules. Sent by the
+ * course routes (mirror of server/services/CourseProgress.ts).
+ */
+export type CourseProgress =
+  | { kind: 'split'; modules: number; untitled: number }
+  | { kind: 'titled'; modules: number }
+  | { kind: 'paper' }
+  | { kind: 'notes'; topics: number; done: number };
 
 const IDLE_CLOSE_MS = 30_000;
 
@@ -64,6 +75,16 @@ async function connect() {
     .on('broadcast', { event: 'analysis_ready' }, ({ payload }) =>
       emit({ type: 'analysis_ready', testId: payload?.test_id, resultId: payload?.result_id, status: payload?.status })
     )
+    .on('broadcast', { event: 'course_progress' }, ({ payload }) => {
+      if (payload?.progress) {
+        emit({
+          type: 'course_progress',
+          courseId: payload.course_id,
+          progressId: payload.progress_id,
+          progress: payload.progress as CourseProgress,
+        });
+      }
+    })
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         setConnected(true);

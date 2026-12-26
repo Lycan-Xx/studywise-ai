@@ -13,6 +13,7 @@
  */
 import { supabase } from '../lib/supabase.js';
 import { aiService, type ExamPattern } from './AIService.js';
+import type { CourseProgress } from './CourseProgress.js';
 
 export type SourceKind = 'notes' | 'past_paper';
 
@@ -65,22 +66,31 @@ export async function buildPastPaperModules(opts: {
   content: string;
   filename: string;
   context?: string | null;
+  onProgress?: (progress: CourseProgress) => void;
 }): Promise<{ pattern: ExamPattern; modules: PastPaperModule[] }> {
   const context = opts.context?.trim() || undefined;
+  opts.onProgress?.({ kind: 'paper' });
   const pattern = await aiService.extractExamPattern(opts.content, opts.filename);
   const topics = pickTopics(pattern, opts.filename);
   const excerpts = (pattern.originalQuestions ?? []).slice(0, 12);
 
   // One call per topic; a failed topic is skipped rather than losing the course
+  let done = 0;
+  opts.onProgress?.({ kind: 'notes', topics: topics.length, done });
   const results = await Promise.allSettled(
-    topics.map((topic) =>
-      aiService.generateStudyNotes({
-        topic,
-        paperExcerpts: excerpts,
-        context,
-        subject: opts.filename,
-      })
-    )
+    topics.map(async (topic) => {
+      try {
+        return await aiService.generateStudyNotes({
+          topic,
+          paperExcerpts: excerpts,
+          context,
+          subject: opts.filename,
+        });
+      } finally {
+        done += 1;
+        opts.onProgress?.({ kind: 'notes', topics: topics.length, done });
+      }
+    })
   );
 
   const modules: PastPaperModule[] = [];
@@ -109,7 +119,12 @@ export async function buildPastPaperModules(opts: {
 }
 
 /** Read only the paper's structure: no notes are written (a course with handouts) */
-export async function readPaperPattern(content: string, filename: string): Promise<ExamPattern> {
+export async function readPaperPattern(
+  content: string,
+  filename: string,
+  onProgress?: (progress: CourseProgress) => void
+): Promise<ExamPattern> {
+  onProgress?.({ kind: 'paper' });
   const pattern = await aiService.extractExamPattern(content, filename);
   return { ...pattern, generatedNotes: false };
 }

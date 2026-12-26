@@ -32,8 +32,8 @@ export default function Dashboard() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const {
-    generateCourse, isGenerating, generationStage, generationError, setGenerationError,
-    ocrProgress, currentFile, clearGenerationNotice,
+    generateCourse, isGenerating, generation, generationError, setGenerationError,
+    clearGenerationNotice, cancelGeneration, dismissGeneration,
   } = useCourseStore();
   const { toast } = useToast();
   const { courses, loading: coursesLoading, error: coursesError, reload } = useCoursesWithProgress();
@@ -297,10 +297,11 @@ export default function Dashboard() {
       </section>
 
       <GenerationLoadingOverlay
-        isOpen={isGenerating}
-        stage={generationStage}
-        ocrProgress={ocrProgress}
-        fileName={currentFile ?? undefined}
+        open={!!generation}
+        run={generation}
+        onCancel={cancelGeneration}
+        onRetry={handleGenerate}
+        onDismiss={dismissGeneration}
       />
 
       <Dialog open={preview.open} onOpenChange={(open) => setPreview((p) => ({ ...p, open }))}>

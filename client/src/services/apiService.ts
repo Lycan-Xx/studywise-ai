@@ -54,7 +54,7 @@ export class ApiService {
     return headers;
   }
 
-  static async post(endpoint: string, data?: any): Promise<Response> {
+  static async post(endpoint: string, data?: any, opts?: { signal?: AbortSignal }): Promise<Response> {
     const url = this.getFullUrl(endpoint);
     const headers = await this.getAuthHeaders();
 
@@ -62,6 +62,7 @@ export class ApiService {
       method: 'POST',
       headers,
       body: data ? JSON.stringify(data) : undefined,
+      signal: opts?.signal,
     });
   }
 
@@ -75,7 +76,7 @@ export class ApiService {
     });
   }
 
-  static async put(endpoint: string, data?: any): Promise<Response> {
+  static async put(endpoint: string, data?: any, opts?: { signal?: AbortSignal }): Promise<Response> {
     const url = this.getFullUrl(endpoint);
     const headers = await this.getAuthHeaders();
 
@@ -83,6 +84,7 @@ export class ApiService {
       method: 'PUT',
       headers,
       body: data ? JSON.stringify(data) : undefined,
+      signal: opts?.signal,
     });
   }
 
@@ -121,6 +123,8 @@ export class ApiService {
     headingDetectionMethod?: 'html' | 'markdown' | 'heuristic' | 'none';
     /** 'past_paper' builds AI study notes from the paper's topics and saves its exam pattern */
     sourceKind?: 'notes' | 'past_paper';
+    /** Lets the server send live progress messages for this request */
+    progressId?: string;
   }): Promise<any> {
     const payload = {
       filename: data.filename,
@@ -131,9 +135,10 @@ export class ApiService {
       detected_headings: data.detectedHeadings || [],
       heading_detection_method: data.headingDetectionMethod || 'none',
       source_kind: data.sourceKind || 'notes',
+      progress_id: data.progressId,
     };
     const response = await this.post('/api/courses/generate', payload);
-    if (!response.ok) throw new Error('Failed to generate course');
+    if (!response.ok) await this.throwResponseError(response, 'Failed to generate course');
     return response.json();
   }
 
@@ -217,6 +222,8 @@ export class ApiService {
       detectedHeadings?: Array<{ text: string; level: number; position: number }>;
       headingDetectionMethod?: 'html' | 'markdown' | 'heuristic' | 'none';
       sourceKind?: 'notes' | 'past_paper';
+      /** Lets the server send live progress messages for this request */
+      progressId?: string;
     }
   ): Promise<any> {
     const response = await this.post(`/api/courses/${courseId}/sources`, {
@@ -226,6 +233,7 @@ export class ApiService {
       detected_headings: data.detectedHeadings || [],
       heading_detection_method: data.headingDetectionMethod || 'none',
       source_kind: data.sourceKind || 'notes',
+      progress_id: data.progressId,
     });
     if (!response.ok) await this.throwResponseError(response, 'Could not add the material');
     return response.json();

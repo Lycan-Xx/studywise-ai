@@ -9,10 +9,17 @@ import { rebuildCourse, rebuildStatus, courseResultCount, RebuildError, MIGRATIO
 import { isModuleLength, type ModuleLength } from '../services/moduleSplitter.js';
 import { addSource, ensureSources, listSources, readNewSource, removeSource, MAX_SOURCES } from '../services/CourseSources.js';
 import { buildPastPaperModules, markFirstSourceKind, saveExamPattern, sourceKindFrom } from '../services/PastPaper.js';
+import { publishCourseProgress, type CourseProgress } from '../services/CourseProgress.js';
 
 /** Longest course title and instructions accepted */
 const TITLE_MAX = 150;
 const CONTEXT_MAX = 2000;
+
+/** The app's id for a generation request, used to match its live progress messages */
+function progressIdFrom(body: any): string | undefined {
+  const id = body?.progress_id;
+  return typeof id === 'string' && id.trim() ? id.trim().slice(0, 64) : undefined;
+}
 
 function sendRebuildError(res: Response, error: unknown, fallback: string) {
   if (error instanceof RebuildError) return res.status(error.status).json({ message: error.message });
@@ -112,6 +119,8 @@ export class CourseController {
 
       // Parse content into modules using AI
       const kind = sourceKindFrom(req.body);
+      const progressId = progressIdFrom(req.body);
+      const onProgress = (progress: CourseProgress) => publishCourseProgress(userId, course.id, progressId, progress);
       try {
         let modules: any[];
         if (kind === 'past_paper') {
@@ -122,6 +131,7 @@ export class CourseController {
             content,
             filename,
             context: user_context || null,
+            onProgress,
           });
           modules = paper.modules;
           await saveExamPattern(course.id, paper.pattern);
@@ -132,6 +142,7 @@ export class CourseController {
             courseId: course.id,
             detectedHeadings: detected_headings || [],
             headingDetectionMethod: heading_detection_method || 'none',
+            onProgress,
           });
         }
 
@@ -534,7 +545,10 @@ export class CourseController {
       const { courseId } = req.params;
       const source = readNewSource(req.body);
       if (typeof source === 'string') return res.status(400).json({ message: source });
-      const outcome = await addSource(courseId, req.user!.id, source);
+      const progressId = progressIdFrom(req.body);
+      const outcome = await addSource(courseId, req.user!.id, source, (progress) =>
+        publishCourseProgress(req.user!.id, courseId, progressId, progress)
+      );
       const { data: course } = await supabase.from('courses').select(COURSE_COLUMNS).eq('id', courseId).single();
       return res.json({ course, outcome });
     } catch (error) {
