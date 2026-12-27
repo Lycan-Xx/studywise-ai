@@ -69,6 +69,8 @@ export default defineConfig(async () => ({
         ],
       },
       workbox: {
+        // The main app chunk is ~2.2 MB; keep it in the offline precache.
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         globPatterns: ["**/*.{js,mjs,css,html,ico,png,svg,webmanifest,woff,woff2,ttf,eot}"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//],

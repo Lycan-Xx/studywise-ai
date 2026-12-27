@@ -162,7 +162,11 @@ export function mergePatterns(existing: ExamPattern | null | undefined, next: Ex
 }
 
 /** Save the course's exam pattern (newest sections win). */
-export async function saveExamPattern(courseId: string, pattern: ExamPattern): Promise<void> {
+export async function saveExamPattern(
+  courseId: string,
+  pattern: ExamPattern,
+  opts: { resetStudyViews?: boolean } = {}
+): Promise<void> {
   const { error } = await supabase.from('courses').update({ exam_pattern: pattern }).eq('id', courseId);
   if (error) {
     console.warn(
@@ -171,6 +175,9 @@ export async function saveExamPattern(courseId: string, pattern: ExamPattern): P
     );
     return;
   }
+  // Only a changed pattern affects the simplified explanations. A mapping
+  // update is pattern metadata and must not throw away every saved module.
+  if (opts.resetStudyViews === false) return;
   // Simplified explanations use the paper's question pattern for their exam
   // focus: clear saved ones so they pick up the new/merged pattern next open.
   const { error: resetError } = await supabase

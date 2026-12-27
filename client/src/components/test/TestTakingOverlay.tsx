@@ -442,7 +442,7 @@ export function TestTakingOverlay({
                     onClick={handlePrevious}
                     disabled={safeCurrentQuestionIndex === 0}
                     variant="outline"
-                    size="lgsm"
+                    size="lg"
                     className="flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <ChevronLeft className="w-4 h-4" />

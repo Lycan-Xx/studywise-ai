@@ -107,7 +107,7 @@ export async function moduleWeights(
       byModule: Object.fromEntries(modules.map((m, i) => [m.id, weights[i]])),
       uncovered,
     };
-    await saveExamPattern(courseId, { ...pattern, mapping } as ExamPattern);
+    await saveExamPattern(courseId, { ...pattern, mapping } as ExamPattern, { resetStudyViews: false });
     return { weights, uncovered };
   } catch (err) {
     console.warn('Topic weighting failed; sharing exam questions by module size:', err);
