@@ -11,12 +11,14 @@ import { createLogger } from "../lib/logger.js";
 const log = createLogger("ai");
 import {
   splitIntoSections,
+  adaptiveLimits,
   MODULE_LENGTHS,
   type HeadingHint,
   type HeadingDetectionMethod,
   type ModuleLength,
 } from "./moduleSplitter.js";
 import type { CourseProgress } from "./CourseProgress.js";
+import { normaliseTopicWeights } from "./examWeights.js";
 
 export type PatternQuestionType = "multiple-choice" | "true-false";
 
@@ -48,6 +50,8 @@ export interface ExamPattern {
   styleNotes?: string;
   /** The course modules were written by the AI from the paper's topics */
   generatedNotes?: boolean;
+  /** How many past papers these topics were merged from (weight averaging) */
+  topicSources?: number;
   /** Which module covers which paper topic (see topicWeights.ts) */
   mapping?: { signature: string; byModule: Record<string, number>; uncovered: string[] };
 }
@@ -1221,12 +1225,13 @@ Rules:
 - Infer sections from the paper's own headings and instructions.
 - "questionType" must be "multiple-choice" or "true-false" (the app grades only these); treat short-answer or essay sections as "multiple-choice" and note it in styleNotes.
 - "topics": the subject topics the questions test, most important first.
-- "originalQuestions": transcribe each question stem exactly, up to 200.
+- "weight": how much of the paper each topic represents, from 0 to 1 (the weights should add up to about 1).
+- "originalQuestions": transcribe each top-level question stem exactly, up to 200.
 - "difficultyMix": fractions that sum to 1.
-- "totalQuestions": the total number of questions in the paper.
+- "totalQuestions": the total number of top-level questions in the paper.
 - "totalMarks": the sum of marks for all questions in the paper, even when the paper says to answer only some of them.
 - "marksEach": marks for one question in that section; if questions have uneven marks, give the average and mention the range in styleNotes.
-- "count": number of top-level questions in the section.`;
+- "count": number of top-level numbered questions in the section. Sub-parts ((a), (b), (i), (ii)) belong to their question and are not counted separately.`;
 
     const raw = await this.completeJson<any>(prompt, 2);
     return this.normaliseExamPattern(raw, subjectHint);
@@ -1285,6 +1290,9 @@ Rules:
         }
       }
     }
+    // One paper's weights are a share of that paper: make them sum to 1 so
+    // papers merged later contribute equally
+    const normalisedTopics = normaliseTopicWeights(topics);
 
     const rawOriginals = Array.isArray(raw?.originalQuestions)
       ? raw.originalQuestions
@@ -1319,10 +1327,11 @@ Rules:
       durationMinutes,
       sections,
       difficultyMix,
-      topics,
+      topics: normalisedTopics,
       originalQuestions,
       styleNotes: typeof styleNotesValue === "string" ? styleNotesValue.trim().slice(0, 1000) : undefined,
       generatedNotes: true,
+      topicSources: 1,
     };
   }
 
@@ -1450,12 +1459,14 @@ Return a JSON object only: {"notes": "<the complete Markdown notes string>"}. No
     estimated_read_time: number;
   }>> {
     const method = options.headingDetectionMethod || "none";
-    const sections = splitIntoSections(
-      options.content,
-      options.detectedHeadings || [],
-      method,
-      MODULE_LENGTHS[options.moduleLength ?? "standard"]
-    );
+    const baseLimits = MODULE_LENGTHS[options.moduleLength ?? "standard"];
+    // A short handout would otherwise collapse into one or two modules: scale
+    // the split to the text. Explicit short/long choices are honoured as chosen.
+    const limits =
+      options.moduleLength && options.moduleLength !== "standard"
+        ? baseLimits
+        : adaptiveLimits(options.content.length, baseLimits);
+    const sections = splitIntoSections(options.content, options.detectedHeadings || [], method, limits);
     if (sections.length === 0) throw new Error("Document has no text content to split");
 
     const untitled = sections

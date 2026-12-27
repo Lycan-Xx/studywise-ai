@@ -17,7 +17,13 @@ export type CourseProgress =
   | { kind: 'split'; modules: number; untitled: number }
   | { kind: 'titled'; modules: number }
   | { kind: 'paper' }
-  | { kind: 'notes'; topics: number; done: number };
+  | { kind: 'notes'; topics: number; done: number }
+  /** A rebuild started one of the course's sources */
+  | { kind: 'source'; index: number; total: number; filename: string; sourceKind: 'notes' | 'past_paper' }
+  /** A rebuild finished one source (modules made from it) */
+  | { kind: 'sourceDone'; index: number; modules: number }
+  /** A rebuild is replacing the course's modules */
+  | { kind: 'saving' };
 
 /** Fire and forget: a missed message only leaves the overlay's generic text. */
 export function publishCourseProgress(

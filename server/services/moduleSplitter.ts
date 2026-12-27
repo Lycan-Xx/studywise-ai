@@ -70,6 +70,18 @@ export function isModuleLength(value: unknown): value is ModuleLength {
   return value === "short" || value === "standard" || value === "long";
 }
 
+/**
+ * Limits scaled to a document's length. With the standard minimums (~1,500
+ * chars) a five-page summary collapses into one or two modules; short texts get
+ * proportionally smaller sections instead. Long documents keep the given limits.
+ */
+export function adaptiveLimits(contentLength: number, limits: SplitLimits = SPLIT_LIMITS): SplitLimits {
+  const targetChars = Math.max(1_200, Math.min(limits.targetChars, Math.round(contentLength / 5)));
+  const minChars = Math.max(300, Math.min(limits.minChars, Math.round(contentLength / 16)));
+  const maxChars = Math.max(minChars * 2, Math.min(limits.maxChars, targetChars * 2));
+  return { ...limits, minChars, targetChars, maxChars };
+}
+
 export function splitIntoSections(
   content: string,
   headings: HeadingHint[] = [],
@@ -200,9 +212,9 @@ function subdivideLarge(sections: Section[], limits: SplitLimits): Section[] {
     }
     const parts = chunkText(s.content, limits.targetChars);
     const base = combineTitles(s.titles);
-    parts.forEach((p, i) =>
-      out.push({ titles: base ? [`${base} (part ${i + 1})`] : [], content: p })
-    );
+    // The first part keeps the section's own heading; later parts are named
+    // from their content by the caller, which fits them better than "(part 2)"
+    parts.forEach((p, i) => out.push({ titles: base && i === 0 ? [base] : [], content: p }));
   }
   return out;
 }

@@ -10,7 +10,8 @@ interface GenerationLoadingOverlayProps {
   open: boolean;
   run: GenerationRun | null;
   onCancel: () => void;
-  onRetry: () => void;
+  /** Retry is offered when the action can simply be run again */
+  onRetry?: () => void;
   onDismiss: () => void;
 }
 
@@ -155,6 +156,43 @@ function buildSteps(run: GenerationRun): OverlayStep[] {
   return steps;
 }
 
+function buildRebuildSteps(run: GenerationRun): OverlayStep[] {
+  const steps: OverlayStep[] = [];
+  let hasNotes = false;
+  run.files.forEach((file, index) => {
+    const state: StepState =
+      file.status === 'organizing'
+        ? 'active'
+        : file.status === 'done'
+        ? 'done'
+        : file.status === 'failed'
+        ? 'failed'
+        : 'pending';
+    const writesNotes = file.pastPaper && !hasNotes;
+    steps.push({
+      key: `source-${index}`,
+      label: rebuildSourceLabel(file, index, hasNotes),
+      state,
+      detail: organizeDetail(file, state, writesNotes),
+      error: state === 'failed' ? file.error : undefined,
+    });
+    if (!file.pastPaper) hasNotes = true;
+  });
+  steps.push({
+    key: 'replace',
+    label: 'Replace the modules',
+    state: run.saving ? 'active' : 'pending',
+    detail: run.saving ? 'Starting the course fresh…' : 'Your text is kept; old modules and test results are replaced.',
+  });
+  return steps;
+}
+
+function rebuildSourceLabel(file: GenerationFile, index: number, hasNotes: boolean): string {
+  if (!file.name) return `Source ${index + 1}`;
+  if (file.pastPaper) return hasNotes ? `Read the exam format from ${file.name}` : `Write study notes from ${file.name}`;
+  return `Rebuild modules from ${file.name}`;
+}
+
 function StepIcon({ state }: { state: StepState }) {
   if (state === 'done') return <Check className="h-3.5 w-3.5" aria-hidden="true" />;
   if (state === 'active') return <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />;
@@ -212,7 +250,10 @@ export function GenerationLoadingOverlay({ open, run, onCancel, onRetry, onDismi
     if (token && event.progressId === token) applyProgress(token, event.progress);
   });
 
-  const steps = useMemo(() => (run ? buildSteps(run) : []), [run]);
+  const steps = useMemo(
+    () => (run ? (run.kind === 'rebuild' ? buildRebuildSteps(run) : buildSteps(run)) : []),
+    [run]
+  );
   const active = steps.find((step) => step.state === 'active');
   const activeKey = active?.key ?? '';
   const error = run?.status === 'failed' ? run.error ?? 'Something went wrong.' : null;
@@ -223,21 +264,31 @@ export function GenerationLoadingOverlay({ open, run, onCancel, onRetry, onDismi
 
   // Announce only step changes (not every page tick) to screen readers
   useEffect(() => {
-    if (error) setAnnouncement(`Could not create the course. ${error}`);
-    else if (active) setAnnouncement(active.detail ? `${active.label}: ${active.detail}` : active.label);
-  }, [activeKey, error]);
+    if (error) {
+      setAnnouncement(`${run?.kind === 'rebuild' ? 'Could not rebuild' : 'Could not create'} the course. ${error}`);
+    } else if (active) {
+      setAnnouncement(active.detail ? `${active.label}: ${active.detail}` : active.label);
+    }
+  }, [activeKey, error, run?.kind]);
 
   if (!open || !run) return null;
 
+  const rebuilding = run.kind === 'rebuild';
   const current = run.files[run.current];
-  const subtitle =
-    run.files.length > 1 && current
-      ? `File ${run.current + 1} of ${run.files.length} · ${current.name}`
-      : current?.name;
+  const subtitle = rebuilding
+    ? run.files.length > 0
+      ? `Source ${run.current + 1} of ${run.files.length}${current?.name ? ` · ${current.name}` : ''}`
+      : 'Reading your sources…'
+    : run.files.length > 1 && current
+    ? `File ${run.current + 1} of ${run.files.length} · ${current.name}`
+    : current?.name;
   const hasOcr = run.files.some((file) => file.ocr);
   // Once modules are being made the server finishes regardless, so only reading can be stopped
-  const cancellable = running && !!current && (current.status === 'reading' || current.status === 'ocr');
-  const hint = hasOcr
+  const cancellable =
+    !rebuilding && running && !!current && (current.status === 'reading' || current.status === 'ocr');
+  const hint = rebuilding
+    ? 'Your source text is kept. The course starts fresh, and its new modules are formatted in the background.'
+    : hasOcr
     ? 'Scanned pages take a few seconds each. Keep this tab open. If it closes, upload the same file again to continue where it stopped.'
     : 'Long documents can take up to a minute. Keep this tab open.';
 
@@ -256,7 +307,13 @@ export function GenerationLoadingOverlay({ open, run, onCancel, onRetry, onDismi
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <DialogTitle className="text-lg font-semibold text-studywise-gray-900">
-              {error ? "Couldn't create your course" : 'Creating your course'}
+              {error
+                ? rebuilding
+                  ? "Couldn't rebuild your course"
+                  : "Couldn't create your course"
+                : rebuilding
+                ? 'Rebuilding your course'
+                : 'Creating your course'}
             </DialogTitle>
             {subtitle && (
               <p className="mt-1 truncate text-sm text-studywise-gray-500" title={subtitle}>
@@ -329,10 +386,12 @@ export function GenerationLoadingOverlay({ open, run, onCancel, onRetry, onDismi
               <span>{error}</span>
             </div>
             <div className="mt-4 flex gap-2">
-              <Button onClick={onRetry} className="flex-1 gap-1.5">
-                <RotateCw className="h-4 w-4" aria-hidden="true" />
-                Try again
-              </Button>
+              {onRetry && (
+                <Button onClick={onRetry} className="flex-1 gap-1.5">
+                  <RotateCw className="h-4 w-4" aria-hidden="true" />
+                  Try again
+                </Button>
+              )}
               <Button variant="outline" onClick={onDismiss} className="flex-1">
                 Back
               </Button>

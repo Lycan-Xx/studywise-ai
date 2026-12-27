@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { aiService, type ExamPattern } from './AIService.js';
 import { saveExamPattern } from './PastPaper.js';
+import { normaliseTopicWeights } from './examWeights.js';
 
 export interface TopicMapping {
   /** Which modules this mapping was made for */
@@ -18,8 +19,14 @@ export interface TopicMapping {
 
 type Mod = { id: string; title: string; content: string };
 
-export const signatureOf = (modules: Mod[]) =>
-  createHash('sha1').update(modules.map((m) => m.id).join(',')).digest('hex').slice(0, 16);
+/** Bump when matching/weighting changes, so saved mappings are redone */
+const WEIGHTS_VERSION = 2;
+
+export const signatureOf = (modules: Array<{ id: string }>) =>
+  createHash('sha1')
+    .update(`${WEIGHTS_VERSION}:${modules.map((m) => m.id).join(',')}`)
+    .digest('hex')
+    .slice(0, 16);
 
 /** Every module keeps at least this share of the average weight, so none vanish from the exam */
 const FLOOR = 0.1;
@@ -32,7 +39,8 @@ export function weighModules(
 ): { weights: number[]; uncovered: string[] } {
   const weights = new Array<number>(moduleCount).fill(0);
   const uncovered: string[] = [];
-  topics.forEach((t, i) => {
+  const normalised = normaliseTopicWeights(topics);
+  normalised.forEach((t, i) => {
     const hit = (matches[i] ?? []).filter((n) => Number.isInteger(n) && n >= 0 && n < moduleCount);
     if (!hit.length) return void uncovered.push(t.name);
     const w = t.weight != null && t.weight > 0 ? t.weight : 1;
@@ -43,6 +51,16 @@ export function weighModules(
   return { weights: weights.map((w) => Math.max(w, floor)), uncovered };
 }
 
+/** Enough of a module to see what it teaches, including its later sections */
+const EXCERPT_CHARS = 3_000;
+
+function moduleExcerpt(content: string): string {
+  const text = content.replace(/\s+/g, ' ').trim();
+  if (text.length <= EXCERPT_CHARS) return text;
+  const head = Math.round(EXCERPT_CHARS * 0.6);
+  return `${text.slice(0, head)} … ${text.slice(text.length - (EXCERPT_CHARS - head))}`;
+}
+
 async function matchTopics(topics: Array<{ name: string }>, modules: Mod[]): Promise<number[][]> {
   const prompt = `A past exam paper tests these topics. Say which of the course's modules teach each topic.
 
@@ -50,7 +68,7 @@ TOPICS:
 ${topics.map((t, i) => `${i + 1}. ${t.name}`).join('\n')}
 
 MODULES:
-${modules.map((m, i) => `${i + 1}. ${m.title} — ${m.content.replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}
+${modules.map((m, i) => `${i + 1}. ${m.title} — ${moduleExcerpt(m.content)}`).join('\n')}
 
 Only match a topic to a module whose text really covers it. If no module covers a topic, give an empty list.
 Return valid JSON only: {"matches": [{"topic": 1, "modules": [2, 3]}]} using the numbers above.`;
@@ -111,6 +129,6 @@ export async function refreshWeights(courseId: string): Promise<void> {
 /** Paper topics no current module covers; null when unknown or out of date */
 export function gapsFor(pattern: ExamPattern | null | undefined, modules: Array<{ id: string }>): string[] | null {
   const mapping = pattern?.mapping;
-  if (!mapping || mapping.signature !== createHash('sha1').update(modules.map((m) => m.id).join(',')).digest('hex').slice(0, 16)) return null;
+  if (!mapping || mapping.signature !== signatureOf(modules)) return null;
   return mapping.uncovered;
 }

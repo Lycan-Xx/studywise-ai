@@ -14,6 +14,7 @@
 import { supabase } from '../lib/supabase.js';
 import { aiService, type ExamPattern } from './AIService.js';
 import type { CourseProgress } from './CourseProgress.js';
+import { mergeTopicLists } from './examWeights.js';
 
 export type SourceKind = 'notes' | 'past_paper';
 
@@ -133,14 +134,10 @@ export async function readPaperPattern(
 export function mergePatterns(existing: ExamPattern | null | undefined, next: ExamPattern): ExamPattern {
   if (!existing) return next;
 
-  const topics = [...(existing.topics ?? [])];
-  const seenTopics = new Set(topics.map((t) => t.name.toLowerCase()));
-  for (const t of next.topics ?? []) {
-    const name = t?.name?.trim();
-    if (!name || seenTopics.has(name.toLowerCase())) continue;
-    topics.push({ ...t, name });
-    seenTopics.add(name.toLowerCase());
-  }
+  // Each paper gets one equal vote, so amounts from one paper's raw marks can
+  // not outweigh another paper's shares
+  const papers = existing.topicSources && existing.topicSources > 0 ? existing.topicSources : 1;
+  const topics = mergeTopicLists(existing.topics ?? [], next.topics ?? [], papers) as ExamPattern['topics'];
 
   const originals = [...(existing.originalQuestions ?? [])];
   const seenQuestions = new Set(originals.map((q) => q.toLowerCase()));
@@ -154,6 +151,7 @@ export function mergePatterns(existing: ExamPattern | null | undefined, next: Ex
     ...next,
     topics,
     originalQuestions: originals.slice(0, 200),
+    topicSources: papers + 1,
     // Notes stay AI-written if any earlier paper wrote them
     generatedNotes: !!existing.generatedNotes || !!next.generatedNotes,
   };

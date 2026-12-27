@@ -25,6 +25,7 @@ import { formatCourse } from './formatting/ModuleFormatter.js';
 import type { ModuleLength } from './moduleSplitter.js';
 import { refreshWeights } from './topicWeights.js';
 import { buildPastPaperModules, mergePatterns, readPaperPattern, saveExamPattern } from './PastPaper.js';
+import type { CourseProgress } from './CourseProgress.js';
 
 const log = createLogger('rebuild');
 
@@ -137,7 +138,13 @@ export async function rebuildStatus(courseId: string, userId: string): Promise<R
  * The text to rebuild from: the course's sources (migration 20261210090000),
  * or, before that migration, the one text saved on the course.
  */
-async function rebuildSources(course: { id: string; source_content: string; detected_headings: any; heading_detection_method: string | null }) {
+async function rebuildSources(course: {
+  id: string;
+  source_filename?: string | null;
+  source_content: string;
+  detected_headings: any;
+  heading_detection_method: string | null;
+}) {
   // Loaded here, not at the top: CourseSources imports this module
   const { sourcesForRebuild, SOURCES_MIGRATION_NEEDED } = await import('./CourseSources.js');
   try {
@@ -146,7 +153,13 @@ async function rebuildSources(course: { id: string; source_content: string; dete
   } catch (err) {
     if (err !== SOURCES_MIGRATION_NEEDED) throw err;
   }
-  return [{ id: null, content: course.source_content, detected_headings: course.detected_headings, heading_detection_method: course.heading_detection_method }];
+  return [{
+    id: null,
+    filename: course.source_filename ?? null,
+    content: course.source_content,
+    detected_headings: course.detected_headings,
+    heading_detection_method: course.heading_detection_method,
+  }];
 }
 
 // ─── Rebuild ─────────────────────────────────────────────────────────────────
@@ -185,11 +198,12 @@ export async function rebuildCourse(
   courseId: string,
   userId: string,
   moduleLength: ModuleLength,
-  discardScores: boolean
+  discardScores: boolean,
+  onProgress?: (progress: CourseProgress) => void
 ): Promise<RebuildOutcome> {
   const { data: course, error: courseError } = await supabase
     .from('courses')
-    .select('id, title, source_content, user_context, detected_headings, heading_detection_method')
+    .select('id, title, source_filename, source_content, user_context, detected_headings, heading_detection_method')
     .eq('id', courseId)
     .eq('user_id', userId)
     .maybeSingle();
@@ -225,7 +239,11 @@ export async function rebuildCourse(
     const sources = await rebuildSources(course);
     const parts: Array<Awaited<ReturnType<typeof aiService.parseContentIntoModules>>[number] & { source_id: string | null }> = [];
     let rebuildPattern: ExamPattern | null = null;
-    for (const source of sources) {
+    for (let index = 0; index < sources.length; index++) {
+      const source = sources[index];
+      const sourceKind = (source as any).kind === 'past_paper' ? 'past_paper' : 'notes';
+      const filename = (source as any).filename || course.title || `Source ${index + 1}`;
+      onProgress?.({ kind: 'source', index, total: sources.length, filename, sourceKind });
       let split: Array<{
         course_id: string;
         title: string;
@@ -234,20 +252,21 @@ export async function rebuildCourse(
         word_count: number;
         estimated_read_time: number;
       }>;
-      if ((source as any).kind === 'past_paper' && sources.some((s: any) => s.kind !== 'past_paper')) {
+      if (sourceKind === 'past_paper' && sources.some((s: any) => s.kind !== 'past_paper')) {
         // With handouts in the course, a paper only sets the exam style and topic weights
-        const next = await readPaperPattern(source.content, course.title || 'Past paper');
+        const next = await readPaperPattern(source.content, filename, onProgress);
         rebuildPattern = mergePatterns(rebuildPattern, next);
         rebuildPattern.generatedNotes = false;
         split = [];
-      } else if ((source as any).kind === 'past_paper') {
+      } else if (sourceKind === 'past_paper') {
         // A paper alone is rebuilt the way it was first built: structure
         // read again, study notes written per topic.
         const paper = await buildPastPaperModules({
           courseId,
           content: source.content,
-          filename: course.title || 'Past paper',
+          filename,
           context: instructions,
+          onProgress,
         });
         split = paper.modules;
         rebuildPattern = mergePatterns(rebuildPattern, paper.pattern);
@@ -259,8 +278,10 @@ export async function rebuildCourse(
           detectedHeadings: source.detected_headings || [],
           headingDetectionMethod: source.heading_detection_method || 'none',
           moduleLength,
+          onProgress,
         });
       }
+      onProgress?.({ kind: 'sourceDone', index, modules: split.length });
       for (const p of split) parts.push({ ...p, module_order: parts.length + 1, source_id: source.id });
     }
 
@@ -286,6 +307,7 @@ export async function rebuildCourse(
       };
     });
 
+    onProgress?.({ kind: 'saving' });
     const { data: outcome, error: swapError } = await supabase.rpc('replace_course_modules', {
       p_course_id: courseId,
       p_modules: fresh,

@@ -297,7 +297,7 @@ export default function Dashboard() {
       </section>
 
       <GenerationLoadingOverlay
-        open={!!generation}
+        open={!!generation && generation.kind === 'create'}
         run={generation}
         onCancel={cancelGeneration}
         onRetry={handleGenerate}

@@ -123,14 +123,18 @@ export interface GenerationFile {
 
 /** What the "Creating your course" overlay shows */
 export interface GenerationRun {
+  /** A new course, or a course being rebuilt */
+  kind: 'create' | 'rebuild';
   startedAt: number;
   files: GenerationFile[];
-  /** The file being worked on */
+  /** The file being processed (a source, for a rebuild) */
   current: number;
   status: 'running' | 'failed';
   error?: string;
-  /** Ties the server's progress messages to the file being organised */
+  /** Ties the server's progress messages to the request */
   token: string | null;
+  /** A rebuild reached the step that replaces the old modules */
+  saving?: boolean;
 }
 
 /** The request in flight while reading files, so Cancel can stop it */
@@ -265,6 +269,36 @@ export const useCourseStore = create<CourseState>()(
         set((state) => {
           const generation = state.generation;
           if (!generation || generation.status !== 'running' || generation.token !== token) return {};
+          if (progress.kind === 'source') {
+            // A rebuild names its sources as it reaches them
+            const files = [...generation.files];
+            while (files.length < progress.total) files.push({ name: '', pastPaper: false, status: 'pending' });
+            for (let i = 0; i < files.length; i++) {
+              if (i !== progress.index && files[i]?.status === 'organizing') {
+                files[i] = { ...files[i], status: 'done' };
+              }
+            }
+            files[progress.index] = {
+              name: progress.filename,
+              pastPaper: progress.sourceKind === 'past_paper',
+              status: 'organizing',
+              progress: null,
+            };
+            return { generation: { ...generation, files, current: progress.index } };
+          }
+          if (progress.kind === 'sourceDone') {
+            return {
+              generation: {
+                ...generation,
+                files: generation.files.map((f, i) =>
+                  i === progress.index ? { ...f, status: 'done', modules: progress.modules, progress: null } : f
+                ),
+              },
+            };
+          }
+          if (progress.kind === 'saving') {
+            return { generation: { ...generation, saving: true } };
+          }
           return {
             generation: {
               ...generation,
@@ -299,6 +333,7 @@ export const useCourseStore = create<CourseState>()(
           generationError: null,
           generationNotice: null,
           generation: {
+            kind: 'create',
             startedAt: Date.now(),
             files: ordered.map((item) => ({ name: item.file.name, pastPaper: !!item.pastPaper, status: 'pending' })),
             current: 0,
@@ -475,14 +510,24 @@ export const useCourseStore = create<CourseState>()(
       },
 
       retryCourse: async (courseId: string, discardScores = false) => {
-        set({ isGenerating: true, generationError: null });
+        const token = newToken();
+        set({
+          isGenerating: true,
+          generationError: null,
+          generation: { kind: 'rebuild', startedAt: Date.now(), files: [], current: 0, status: 'running', token, saving: false },
+        });
         try {
-          const course = await ApiService.retryCourseGeneration(courseId, discardScores);
+          const course = await ApiService.retryCourseGeneration(courseId, discardScores, token);
           await showRebuilt(courseId, course);
+          set({ generation: null });
           return course;
         } catch (error) {
-          const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-          set({ generationError: errorMessage, isGenerating: false });
+          const message = error instanceof Error ? error.message : 'Unknown error';
+          set((state) => ({
+            isGenerating: false,
+            generationError: message,
+            generation: state.generation ? { ...state.generation, status: 'failed', error: message } : null,
+          }));
           throw error;
         }
       },
@@ -495,13 +540,24 @@ export const useCourseStore = create<CourseState>()(
       },
 
       rebuildCourse: async (courseId, moduleLength) => {
-        set({ isGenerating: true, generationError: null });
+        const token = newToken();
+        set({
+          isGenerating: true,
+          generationError: null,
+          generation: { kind: 'rebuild', startedAt: Date.now(), files: [], current: 0, status: 'running', token, saving: false },
+        });
         try {
-          const { course, outcome } = await ApiService.rebuildCourse(courseId, moduleLength);
+          const { course, outcome } = await ApiService.rebuildCourse(courseId, moduleLength, token);
           await showRebuilt(courseId, course);
+          set({ generation: null });
           return outcome as RebuildOutcome;
         } catch (error) {
-          set({ isGenerating: false });
+          const message = error instanceof Error ? error.message : 'Unknown error';
+          set((state) => ({
+            isGenerating: false,
+            generationError: message,
+            generation: state.generation ? { ...state.generation, status: 'failed', error: message } : null,
+          }));
           throw error;
         }
       },

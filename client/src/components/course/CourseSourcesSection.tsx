@@ -141,7 +141,11 @@ export function CourseSourcesSection({ courseId, fallbackSource, settings, loadi
                 <p className="text-xs text-studywise-gray-500">
                   {[
                     s.words ? `${s.words.toLocaleString()} words` : null,
-                    s.modules != null ? plural(s.modules, 'module') : null,
+                    s.kind === 'past_paper' && (s.modules ?? 0) === 0
+                      ? 'Sets exam format'
+                      : s.modules != null
+                      ? plural(s.modules, 'module')
+                      : null,
                     `added ${formatDate(s.added_at)}`,
                   ]
                     .filter(Boolean)

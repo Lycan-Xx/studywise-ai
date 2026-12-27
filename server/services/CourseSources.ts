@@ -294,7 +294,7 @@ export async function sourcesForRebuild(courseId: string) {
   await ensureSources(courseId);
   const { data, error } = await supabase
     .from('course_sources')
-    .select('id, content, detected_headings, heading_detection_method, kind')
+    .select('id, filename, content, detected_headings, heading_detection_method, kind')
     .eq('course_id', courseId)
     .order('position');
   if (error) throw error;

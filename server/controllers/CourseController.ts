@@ -527,7 +527,10 @@ export class CourseController {
       }
       const moduleLength: ModuleLength = requested ?? (await currentModuleLength(courseId));
 
-      const outcome = await rebuildCourse(courseId, userId, moduleLength, req.body?.discard_scores === true);
+      const progressId = progressIdFrom(req.body);
+      const outcome = await rebuildCourse(courseId, userId, moduleLength, req.body?.discard_scores === true, (progress) =>
+        publishCourseProgress(userId, courseId, progressId, progress)
+      );
       const { data: course } = await supabase.from('courses').select(COURSE_COLUMNS).eq('id', courseId).single();
       return res.json({ course, outcome, rebuild: await rebuildStatus(courseId, userId) });
     } catch (error) {
@@ -586,7 +589,10 @@ export class CourseController {
     try {
       const { courseId } = req.params;
       const userId = req.user!.id;
-      await rebuildCourse(courseId, userId, await currentModuleLength(courseId), req.body?.discard_scores === true);
+      const progressId = progressIdFrom(req.body);
+      await rebuildCourse(courseId, userId, await currentModuleLength(courseId), req.body?.discard_scores === true, (progress) =>
+        publishCourseProgress(userId, courseId, progressId, progress)
+      );
       const { data: course } = await supabase.from('courses').select(COURSE_COLUMNS).eq('id', courseId).single();
       return res.json(course);
     } catch (error) {

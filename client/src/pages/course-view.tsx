@@ -9,8 +9,9 @@ import type { RebuildOutcome } from '../stores/useCourseStore';
 import { Button } from '../components/ui/button';
 import { Skeleton } from '../components/ui/skeleton';
 import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet';
-import { useModulePerformance } from '@/lib/queries';
+import { useModulePerformance, useCourseSettings } from '@/lib/queries';
 import { useLiveUpdates } from '@/lib/realtime';
+import { GenerationLoadingOverlay } from '@/components/dashboard/GenerationLoadingOverlay';
 import { useToast } from '@/hooks/use-toast';
 
 export default function CourseView() {
@@ -18,12 +19,17 @@ export default function CourseView() {
   const search = useSearch();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const { currentCourse, modules, isLoadingCourse, isGenerating, loadCourse, refreshModules, refreshModule, retryCourse } = useCourseStore();
+  const { currentCourse, modules, isLoadingCourse, isGenerating, generation, loadCourse, refreshModules, refreshModule, retryCourse, cancelGeneration, dismissGeneration } = useCourseStore();
 
   const [loadFailed, setLoadFailed] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  // The settings panel's data is shared with the settings sheet; it also
+  // reports past-paper topics no module covers yet
+  const settings = useCourseSettings(courseId, true);
+  const paperGaps = settings.data?.paper_gaps ?? [];
 
   // Scores are a nice-to-have; the course still works without them
   const perfQuery = useModulePerformance(courseId);
@@ -125,6 +131,14 @@ export default function CourseView() {
     setLocation(`/courses/${courseId}`, { replace: true });
   }, [settingsRequested, courseReady]);
 
+  // A rebuild shows the shared progress overlay; close the settings panel behind it
+  useEffect(() => {
+    if (generation?.kind === 'rebuild') {
+      setSettingsOpen(false);
+      setNavOpen(false);
+    }
+  }, [generation?.kind]);
+
   if (loadFailed) {
     return (
       <div className="flex min-h-[100dvh] items-center justify-center p-6">
@@ -152,6 +166,12 @@ export default function CourseView() {
             Build modules
           </Button>
         </div>
+        <GenerationLoadingOverlay
+          open={generation?.kind === 'rebuild'}
+          run={generation}
+          onCancel={cancelGeneration}
+          onDismiss={dismissGeneration}
+        />
       </div>
     );
   }
@@ -231,6 +251,19 @@ export default function CourseView() {
             </div>
           </div>
         )}
+        {paperGaps.length > 0 && (
+          <div className="border-b border-amber-200 bg-amber-50 px-5 py-3">
+            <div className="mx-auto max-w-3xl">
+              <p className="flex items-start gap-2 text-sm text-amber-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                <span>
+                  No module covers these past-paper topics yet: {paperGaps.join(', ')}. Add notes on them under
+                  Settings → Sources to study and test them.
+                </span>
+              </p>
+            </div>
+          </div>
+        )}
 
         <ModuleContent
           module={current}
@@ -245,6 +278,13 @@ export default function CourseView() {
       </div>
 
       <CourseSettingsSheet course={currentCourse!} open={settingsOpen} onOpenChange={setSettingsOpen} onRebuilt={afterRebuild} />
+
+      <GenerationLoadingOverlay
+        open={generation?.kind === 'rebuild'}
+        run={generation}
+        onCancel={cancelGeneration}
+        onDismiss={dismissGeneration}
+      />
     </div>
   );
 }

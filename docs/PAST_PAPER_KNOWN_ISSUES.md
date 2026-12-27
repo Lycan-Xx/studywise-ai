@@ -12,10 +12,10 @@ How it works: `PastPaper.readPaperPattern` reads the structure. `topicWeights.ts
 ## Known issues
 
 1. **Topic matching is approximate.** One AI call decides which module covers a topic, from the module title and its first 400 characters. A module that covers a topic deep in its text can be missed.
-2. **Weights come from one paper.** Topic weights are what the AI guessed from a single paper, and often default to equal. They show emphasis, not a reliable distribution.
+2. **Weights are approximate.** Each paper's topics are normalised to shares before papers are merged, so one paper can't drown out the others, but the shares are still the model's guess from that paper's wording, not a reliable distribution.
 3. **Uncovered topics are only reported.** Nothing is generated for them. Exams simply have no questions on them.
 4. **Floor of 10%.** A module no paper topic maps to still gets 10% of the average weight, so it is not dropped. This is a guess at what students want.
-5. **Several papers merge crudely.** Topics are joined by name, so "Naming complexes" and "Nomenclature" count as two topics. Section layout comes from the newest paper only.
+5. **Several papers merge approximately.** Topics are combined by similar names (word-stem matching), so "Naming complexes" and "Nomenclature" can still stay separate. Section layout comes from the newest paper only, so a continuation page can define it.
 6. **Weights go stale until the next exam or rebuild** when handouts are added or removed. The mapping is recomputed at the next exam, and the "uncovered" list is hidden until then.
 7. **Adding handouts to a paper-only course** keeps the AI-written notes modules. They are not removed, and the paper's topics map onto them as well as onto the new handouts.
 8. **Removing the last handout** is refused while only a paper remains, so a course can't end up with no study material.
