@@ -56,6 +56,14 @@ export interface CourseExamPattern {
   sections: CourseExamPatternSection[];
   difficultyMix?: { easy?: number; medium?: number; hard?: number };
   topics: Array<{ name: string; weight?: number }>;
+  questionTemplates?: Array<{
+    question: string;
+    section?: string;
+    topic?: string;
+    questionType?: 'multiple-choice' | 'true-false';
+    marks?: number;
+    vary?: string;
+  }>;
   originalQuestions?: string[];
   styleNotes?: string;
   generatedNotes?: boolean;

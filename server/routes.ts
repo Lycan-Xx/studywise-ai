@@ -131,7 +131,7 @@ router.get('/user/profile', authMiddleware, async (req, res) => {
           email: (req as any).user!.email,
           full_name: (req as any).user!.user_metadata?.full_name || '',
           default_question_type: 'mixed',
-          default_difficulty: 'medium',
+          default_difficulty: 'easy',
           default_questions_per_module: 10,
           theme: 'system'
         });

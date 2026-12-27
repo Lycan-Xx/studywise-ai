@@ -291,14 +291,21 @@ export class CourseController {
   static async studyView(req: Request, res: Response) {
     try {
       const { courseId, moduleId } = req.params;
-      const { data: course } = await supabase.from('courses').select('id').eq('id', courseId).eq('user_id', req.user!.id).maybeSingle();
+      const { data: course } = await supabase
+        .from('courses')
+        .select('id, user_context, exam_pattern')
+        .eq('id', courseId)
+        .eq('user_id', req.user!.id)
+        .maybeSingle();
       if (!course) return res.status(404).json({ message: 'Course not found' });
       const { data: module } = await supabase.from('modules').select().eq('id', moduleId).eq('course_id', courseId).maybeSingle();
       if (!module) return res.status(404).json({ message: 'Module not found' });
-      return res.json({ study_content: await studyView(module as any) });
+      return res.json({
+        study_content: await studyView(module as any, course.user_context ?? null, (course.exam_pattern as any) ?? null),
+      });
     } catch (error) {
       console.error('Study view error:', error);
-      return res.status(502).json({ message: 'Could not build the study view. Please try again.' });
+      return res.status(502).json({ message: 'Could not build the simplified explanation. Please try again.' });
     }
   }
 
@@ -397,6 +404,8 @@ export class CourseController {
         .eq('user_id', userId)
         .maybeSingle();
       if (!current) return res.status(404).json({ message: 'Course not found' });
+      const contextChanged =
+        'user_context' in changes && (changes.user_context ?? null) !== (current.user_context ?? null);
 
       // Remember which instructions the current modules were built with, the
       // first time they change (courses created after migration 20261209090000)
@@ -422,6 +431,14 @@ export class CourseController {
         return res.status(503).json({ message: 'Question settings need database migration 20261221120000.' });
       }
       if (error) throw error;
+      // Simplified explanations are written with the old instructions: clear
+      // them so the next open rewrites them with the new ones.
+      if (contextChanged) {
+        const { error: resetError } = await supabase.from('modules').update({ study_content: null }).eq('course_id', courseId);
+        if (resetError && !['42703', 'PGRST204'].includes(resetError.code)) {
+          console.warn('Could not clear cached study views:', resetError.message);
+        }
+      }
       return res.json(course);
     } catch (error) {
       console.error('Update course error:', error);

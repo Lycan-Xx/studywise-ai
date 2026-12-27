@@ -4,10 +4,11 @@
  * A paper is not study material, so a 'past_paper' upload is handled in two
  * parts:
  *   1. extractExamPattern() reads its structure (sections, counts, types,
- *      topics, original question texts) and saves it on the course.
+ *      topics) and saves each past question as a template on the course.
  *   2. generateStudyNotes() writes one study module per topic, labelled as
- *      AI-written. Test generation then imitates the saved pattern with fresh
- *      questions and avoids the original question stems.
+ *      AI-written, using the paper's question style for its exam focus.
+ *   3. Test generation imitates the saved question templates closely with
+ *      fresh numbers/details, like a teacher repeating a question pattern.
  *
  * Needs migration 20261218120000_past_paper.sql (source kind + exam_pattern).
  */
@@ -15,6 +16,7 @@ import { supabase } from '../lib/supabase.js';
 import { aiService, type ExamPattern } from './AIService.js';
 import type { CourseProgress } from './CourseProgress.js';
 import { mergeTopicLists } from './examWeights.js';
+import { patternTemplates } from './examPatternPrompt.js';
 
 export type SourceKind = 'notes' | 'past_paper';
 
@@ -73,7 +75,6 @@ export async function buildPastPaperModules(opts: {
   opts.onProgress?.({ kind: 'paper' });
   const pattern = await aiService.extractExamPattern(opts.content, opts.filename);
   const topics = pickTopics(pattern, opts.filename);
-  const excerpts = (pattern.originalQuestions ?? []).slice(0, 12);
 
   // One call per topic; a failed topic is skipped rather than losing the course
   let done = 0;
@@ -83,7 +84,7 @@ export async function buildPastPaperModules(opts: {
       try {
         return await aiService.generateStudyNotes({
           topic,
-          paperExcerpts: excerpts,
+          pattern,
           context,
           subject: opts.filename,
         });
@@ -139,18 +140,21 @@ export function mergePatterns(existing: ExamPattern | null | undefined, next: Ex
   const papers = existing.topicSources && existing.topicSources > 0 ? existing.topicSources : 1;
   const topics = mergeTopicLists(existing.topics ?? [], next.topics ?? [], papers) as ExamPattern['topics'];
 
-  const originals = [...(existing.originalQuestions ?? [])];
-  const seenQuestions = new Set(originals.map((q) => q.toLowerCase()));
-  for (const q of next.originalQuestions ?? []) {
-    if (!q || seenQuestions.has(q.toLowerCase())) continue;
-    originals.push(q);
-    seenQuestions.add(q.toLowerCase());
+  const templates = [...patternTemplates(existing)];
+  const seenQuestions = new Set(templates.map((t) => t.question.toLowerCase()));
+  for (const t of patternTemplates(next)) {
+    const key = t.question.toLowerCase();
+    if (!t.question || seenQuestions.has(key)) continue;
+    seenQuestions.add(key);
+    templates.push(t);
   }
+  const questionTemplates = templates.slice(0, 200);
 
   return {
     ...next,
     topics,
-    originalQuestions: originals.slice(0, 200),
+    questionTemplates,
+    originalQuestions: questionTemplates.map((t) => t.question),
     topicSources: papers + 1,
     // Notes stay AI-written if any earlier paper wrote them
     generatedNotes: !!existing.generatedNotes || !!next.generatedNotes,
@@ -165,6 +169,16 @@ export async function saveExamPattern(courseId: string, pattern: ExamPattern): P
       'Could not save the exam pattern — has migration 20261218120000_past_paper.sql been applied?',
       error.message
     );
+    return;
+  }
+  // Simplified explanations use the paper's question pattern for their exam
+  // focus: clear saved ones so they pick up the new/merged pattern next open.
+  const { error: resetError } = await supabase
+    .from('modules')
+    .update({ study_content: null })
+    .eq('course_id', courseId);
+  if (resetError && !['42703', 'PGRST204'].includes(resetError.code)) {
+    console.warn('Could not clear cached simplified explanations:', resetError.message);
   }
 }
 

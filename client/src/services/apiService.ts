@@ -194,7 +194,7 @@ export class ApiService {
 
   static async getStudyView(courseId: string, moduleId: string): Promise<string> {
     const response = await this.post(`/api/courses/${courseId}/modules/${moduleId}/study`, {});
-    if (!response.ok) await this.throwResponseError(response, 'Could not build the study view');
+    if (!response.ok) await this.throwResponseError(response, 'Could not build the simplified explanation');
     return (await response.json()).study_content;
   }
 

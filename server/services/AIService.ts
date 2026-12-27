@@ -19,6 +19,8 @@ import {
 } from "./moduleSplitter.js";
 import type { CourseProgress } from "./CourseProgress.js";
 import { normaliseTopicWeights } from "./examWeights.js";
+import { difficultyGuidance, type QuestionDifficulty } from "../../shared/difficulty.js";
+import { examPatternBrief, patternTemplateBlock } from "./examPatternPrompt.js";
 
 export type PatternQuestionType = "multiple-choice" | "true-false";
 
@@ -30,6 +32,17 @@ export interface ExamPatternSection {
   marksEach?: number;
   instruction?: string;
   styleExample?: string;
+}
+
+/** One past question kept as a template for close variants */
+export interface ExamQuestionTemplate {
+  question: string;
+  section?: string;
+  topic?: string;
+  questionType?: PatternQuestionType;
+  marks?: number;
+  /** The values/details a teacher usually changes between variants */
+  vary?: string;
 }
 
 export interface ExamPatternTopic {
@@ -45,7 +58,9 @@ export interface ExamPattern {
   sections: ExamPatternSection[];
   difficultyMix?: { easy?: number; medium?: number; hard?: number };
   topics: ExamPatternTopic[];
-  /** Verbatim question stems from the paper, so new tests never repeat them */
+  /** Past questions kept as templates: new tests imitate their pattern closely */
+  questionTemplates?: ExamQuestionTemplate[];
+  /** Verbatim stems (older saved patterns only; kept in sync from questionTemplates) */
   originalQuestions: string[];
   styleNotes?: string;
   /** The course modules were written by the AI from the paper's topics */
@@ -58,7 +73,7 @@ export interface ExamPattern {
 
 interface GenerateQuestionsOptions {
   content: string;
-  difficulty: "easy" | "medium" | "hard";
+  difficulty: QuestionDifficulty;
   questionCount: number;
   questionTypes: string[];
   subject?: string;
@@ -80,7 +95,7 @@ interface GeneratedQuestion {
   options?: string[];
   correctAnswer: string | string[];
   explanation: string;
-  difficulty: "easy" | "medium" | "hard";
+  difficulty: QuestionDifficulty;
   points: number;
   sourceText: string;
   sourceOffset?: number;
@@ -157,6 +172,14 @@ export class AIUnavailableError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "AIUnavailableError";
+  }
+}
+
+/** A reply that parsed as JSON but is not a usable test (e.g. a missing answer key) */
+class QuestionFormatError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "QuestionFormatError";
   }
 }
 
@@ -851,16 +874,35 @@ class MultiProviderAIService {
     const prompt = this.buildPrompt(options);
 
     try {
-      const response = await this.executeWithFailover(prompt, options);
-      const parsed = this.parseAIResponse(response);
-      this.validateQuestionsResponse(parsed);
-      const result = this.processGeneratedQuestions(parsed, options);
-      this.setCachedQuestions(contentHash, result);
-      return result;
+      let rejected: string | null = null;
+      // A model can occasionally drop an answer key or explanation. Retry once
+      // with the exact problem instead of saving a test with a guessed answer.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const ask =
+          attempt === 0
+            ? prompt
+            : `${prompt}\n\nYour previous reply could not be used (${(rejected ?? "invalid questions").slice(0, 300)}). ` +
+              'Return valid JSON only. Every question needs a non-empty "explanation", "options" with at least two choices, and "correctAnswer" copied exactly from one of those options.';
+        const response = await this.executeWithFailover(ask, options);
+        try {
+          const parsed = this.parseAIResponse(response);
+          this.validateQuestionsResponse(parsed);
+          const result = this.processGeneratedQuestions(parsed, options);
+          this.setCachedQuestions(contentHash, result);
+          return result;
+        } catch (error) {
+          rejected = error instanceof Error ? error.message : String(error);
+          console.warn(`⚠️  Question reply rejected (attempt ${attempt + 1}/2): ${rejected}`);
+        }
+      }
+      throw new AIUnavailableError(
+        "The AI returned questions without a complete answer key or explanation. Please try again."
+      );
     } catch (error) {
       // Fail loudly. The old mock fallback saved placeholder "Option A" questions
       // as if they were a real test.
       console.error("❌ Question generation failed on all providers:", error);
+      if (error instanceof AIUnavailableError) throw error;
       throw new AIUnavailableError(
         "The AI service is temporarily unavailable, so no questions were generated. Please try again in a minute."
       );
@@ -907,17 +949,20 @@ class MultiProviderAIService {
           sourceText: "The capital of France is Paris.",
         };
 
-    return `Generate exactly ${questionCount} high-quality ${difficulty} test questions from this content:
+    const explanationRule = `- Every "explanation" must be a short, patient tutor explanation for a regular student (2-3 short sentences): say why the correct answer is right, and if a wrong option is tempting, say why it is wrong. Use plain everyday words and a tiny concrete example or analogy when it helps. Do not just repeat the question or say "as stated in the content".`;
+
+    return `Generate exactly ${questionCount} test questions from this content:
 
 CONTENT:
 ${optimizedContent}
 
 REQUIREMENTS:
 - Question Types: ${questionTypes.join(", ")}
-- Difficulty: ${difficulty}
+- Question level: ${difficultyGuidance(difficulty)}
 - Each question must be directly answerable from the provided content
 - Include exact source text that supports each answer
 - Do NOT hallucinate facts — only use information present in the content above
+${explanationRule}
 ${focus ? `- Focus areas: ${focus}` : ""}
 - Write chemical formulas and equations as LaTeX between $ signs.
 ${options.avoidQuestions?.length ? `- Do not repeat or reword these questions:\n${options.avoidQuestions.slice(-80).join("\n")}` : ""}
@@ -969,17 +1014,17 @@ Generate ${questionCount} questions now:`;
 
     const mix = pattern?.difficultyMix;
     const mixLine = mix
-      ? `- Difficulty mix in the paper: easy ${Math.round((mix.easy ?? 0) * 100)}%, medium ${Math.round((mix.medium ?? 0) * 100)}%, hard ${Math.round((mix.hard ?? 0) * 100)}%`
+      ? `- Original paper's difficulty mix (context only — the student's chosen level below always wins): easy ${Math.round((mix.easy ?? 0) * 100)}%, medium ${Math.round((mix.medium ?? 0) * 100)}%, hard ${Math.round((mix.hard ?? 0) * 100)}%`
       : "";
+    const explanationRule = `- Every "explanation" must be a short, patient tutor explanation for a regular student (2-3 short sentences): say why the correct answer is right, and if a wrong option is tempting, say why it is wrong. Use plain everyday words and a tiny concrete example or analogy when it helps. Do not just repeat the question or say "as stated in the content".`;
 
-    const avoid = [
-      // Already written for this exam first, so the 80-item cap never drops them
-      ...(options.avoidQuestions ?? []).slice(-40),
-      ...(pattern?.originalQuestions ?? []),
-    ]
+    const templateBlock = pattern ? patternTemplateBlock(pattern, 60) : "";
+    // Only questions already written for this same exam — never the past paper
+    // templates, which are meant to be imitated closely.
+    const alreadyWritten = (options.avoidQuestions ?? [])
       .map((q) => (typeof q === "string" ? q.replace(/\s+/g, " ").trim() : ""))
       .filter(Boolean)
-      .slice(0, 80);
+      .slice(-40);
 
     const exampleQuestion = {
       id: "q1",
@@ -993,33 +1038,37 @@ Generate ${questionCount} questions now:`;
       sourceText: "Exact sentence from the source content supporting the answer.",
     };
 
-    return `You are a teacher writing a NEW test that follows the format and style of a past exam paper, with fresh questions.
+    return `You are a teacher writing a NEW test that closely imitates a past exam paper's question patterns — like a teacher who repeats the same kinds of questions but changes the numbers or small details.
 
 SOURCE CONTENT — the new questions must test only this material:
 ${optimizedContent}
 
-PAST PAPER PATTERN — imitate this structure and style; never copy its questions:
+PAST PAPER PATTERN — imitate this structure, phrasing and question patterns closely:
 - Style notes: ${pattern?.styleNotes || "none"}
 ${mixLine}
 - Sections:
 ${sectionLines || "(no sections extracted)"}
 
-REQUIREMENTS:
+${templateBlock ? `PAST QUESTION TEMPLATES — imitate these closely with fresh values/details; do NOT invent a different style:
+${templateBlock}
+
+` : ""}REQUIREMENTS:
 - Write exactly ${targetCount} NEW questions of these types only: ${questionTypes.join(", ")}.
+- Question level: ${difficultyGuidance(difficulty)} This chosen level OVERRIDES the original paper's difficulty mix; use the paper for structure, types and phrasing.
 - ${
       mode === "structure"
         ? "Follow the paper's section structure, per-section counts and order as closely as possible."
-        : "Follow the paper's question types, phrasing style and difficulty feel."
+        : "Follow the paper's question types, phrasing style and templates as closely as possible (do not copy the paper's difficulty feel)."
     }
-- Change scenarios, numbers, names and specifics. Do NOT reuse, copy or lightly reword any original paper question listed below — even when testing the same fact, ask it from a different angle or scenario, and never reuse a question stem's distinctive wording.
-- Each question must be directly answerable from the SOURCE CONTENT above.
+- IMITATE THE PAST QUESTION TEMPLATES CLOSELY. For each new question, choose the template that fits the section and this material. Keep the same sentence structure, command words, wording pattern, number of steps, option layout and difficulty. Write a fresh parallel version by changing the numbers, names, units, places or small details, and make sure the answer matches those changes. For definition or conceptual templates with nothing to change, close or identical wording is fine. Never drift into a totally different question style.
+- Every question must be directly answerable from the SOURCE CONTENT above. If a template tests a fact or uses data not in this source, keep its wording pattern and skill but use the matching fact from this source instead. Never use facts from the past paper that are not in the source.
 - Include exact source text that supports each answer.
 - Do NOT hallucinate facts — only use information present in the content above.
+${explanationRule}
 ${focus ? `- Focus areas: ${focus}` : ""}
 ${instructions ? `- The student's notes about this course: ${instructions}` : ""}
 
-ORIGINAL PAPER QUESTIONS TO AVOID:
-${avoid.length ? avoid.map((q, i) => `${i + 1}. ${q}`).join("\n") : "(none)"}
+${alreadyWritten.length ? `QUESTIONS ALREADY WRITTEN FOR THIS SAME EXAM — do NOT repeat or duplicate them:\n${alreadyWritten.map((q, i) => `${i + 1}. ${q}`).join("\n")}` : ""}
 
 RESPONSE FORMAT — Return valid JSON only (no markdown, no preamble):
 {
@@ -1066,35 +1115,77 @@ Generate exactly ${targetCount} questions now:`;
 
   private validateQuestionsResponse(parsed: any): void {
     if (!parsed.questions || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
-      throw new Error("Response missing questions array or empty");
+      throw new QuestionFormatError("Response missing questions array or empty");
     }
 
-    // Normalise key names before validation — different models use different conventions:
-    //   Gemini Flash / Flash-Lite: sometimes returns correct_answer (snake_case)
-    //   Other models:              correctAnswer (camelCase) as instructed in the prompt
-    // We normalise here so processGeneratedQuestions always sees a consistent shape.
-    for (const q of parsed.questions) {
-      // Key normalisation — resolve all known aliases into correctAnswer
+    parsed.questions.forEach((q: any, index: number) => {
+      const where = `Question ${index + 1}`;
+      if (!q || typeof q !== "object") throw new QuestionFormatError(`${where} is not an object`);
+      if (!q.question || typeof q.question !== "string" || !q.question.trim()) {
+        throw new QuestionFormatError(`${where} is missing its question text`);
+      }
+
+      // Key normalisation — different models use different conventions:
+      //   Gemini Flash / Flash-Lite: sometimes returns correct_answer (snake_case)
+      //   Other models:              correctAnswer (camelCase) as instructed in the prompt
       if (!q.correctAnswer) {
-        if (q.correct_answer)   q.correctAnswer = q.correct_answer;
-        else if (q.answer)      q.correctAnswer = q.answer;
-        else if (q.correct)     q.correctAnswer = q.correct;
+        if (q.correct_answer) q.correctAnswer = q.correct_answer;
+        else if (q.answer) q.correctAnswer = q.answer;
+        else if (q.correct) q.correctAnswer = q.correct;
         else if (q.correct_option) q.correctAnswer = q.correct_option;
       }
-      // sourceText normalisation
       if (!q.sourceText && q.source_text) q.sourceText = q.source_text;
 
-      // Validation — only hard-fail on missing question text;
-      // a missing correctAnswer is recoverable (processGeneratedQuestions fallback handles it)
-      if (!q.question || typeof q.question !== "string") {
-        throw new Error("Question missing or invalid question text");
+      const rawType = String(q.type ?? "multiple-choice").trim().toLowerCase();
+      const isTrueFalse = ["true-false", "true_false", "tf", "boolean"].includes(rawType);
+      const isMultipleChoice = !q.type || ["multiple-choice", "multiple_choice", "multiple choice", "mcq"].includes(rawType);
+      if (!isTrueFalse && !isMultipleChoice) {
+        throw new QuestionFormatError(`${where} has an unsupported type: ${q.type}`);
       }
-      if (!q.correctAnswer) {
-        // Log a warning but don't abort the whole batch — processGeneratedQuestions
-        // will fall back to options[0] rather than failing the whole batch
-        console.warn("⚠️  Question missing correctAnswer — will use options[0] as fallback:", q.question?.substring(0, 60));
+
+      if (isTrueFalse) {
+        const value = String(q.correctAnswer ?? "").trim().toLowerCase();
+        if (["true", "t", "yes", "a"].includes(value)) q.correctAnswer = "True";
+        else if (["false", "f", "no", "b"].includes(value)) q.correctAnswer = "False";
+        else throw new QuestionFormatError(`${where} is true/false but its correctAnswer is not True or False`);
+        q.type = "true-false";
+        q.options = ["True", "False"];
+      } else {
+        if (!Array.isArray(q.options)) {
+          throw new QuestionFormatError(`${where} is missing its options`);
+        }
+        const options = q.options
+          .map((o: unknown) => (typeof o === "string" ? o.trim() : ""))
+          .filter(Boolean);
+        if (options.length < 2) throw new QuestionFormatError(`${where} needs at least two options`);
+        if (new Set(options.map((o: string) => o.toLowerCase())).size < 2) {
+          throw new QuestionFormatError(`${where} has duplicate options`);
+        }
+        const answer = q.correctAnswer;
+        if (typeof answer !== "string" || !answer.trim()) {
+          throw new QuestionFormatError(`${where} has no correctAnswer`);
+        }
+        const trimmed = answer.trim();
+        let matched = options.find((o: string) => o === trimmed) ??
+          options.find((o: string) => o.toLowerCase() === trimmed.toLowerCase());
+        // Some models answer with the option letter instead of its text
+        if (!matched && /^[A-Za-z]$/.test(trimmed)) {
+          const at = trimmed.toUpperCase().charCodeAt(0) - 65;
+          if (at >= 0 && at < options.length) matched = options[at];
+        }
+        if (!matched) {
+          throw new QuestionFormatError(`${where}'s correctAnswer "${trimmed.slice(0, 60)}" is not one of its options`);
+        }
+        q.type = "multiple-choice";
+        q.options = options;
+        q.correctAnswer = matched;
       }
-    }
+
+      if (typeof q.explanation !== "string" || q.explanation.trim().length < 10) {
+        throw new QuestionFormatError(`${where} is missing a real explanation`);
+      }
+      q.explanation = q.explanation.trim();
+    });
   }
 
   private processGeneratedQuestions(parsedResponse: any, options: GenerateQuestionsOptions): AIResponse {
@@ -1114,12 +1205,13 @@ Generate exactly ${targetCount} questions now:`;
 
       return {
         id: q.id || `q${index + 1}`,
-        type: q.type || "multiple-choice",
-        question: q.question || `Generated question ${index + 1}`,
-        options: q.options || ["Option A", "Option B", "Option C", "Option D"],
-        correctAnswer: q.correctAnswer || q.correct_answer || q.options?.[0] || "Option A",
-        explanation: q.explanation || "Explanation based on source content",
-        difficulty: q.difficulty || options.difficulty,
+        type: q.type,
+        question: q.question.trim(),
+        options: q.options,
+        correctAnswer: q.correctAnswer,
+        explanation: q.explanation,
+        // The student's chosen level always wins over per-question labels.
+        difficulty: options.difficulty,
         points: q.points || (options.difficulty === "easy" ? 1 : options.difficulty === "medium" ? 2 : 3),
         sourceText,
         sourceOffset,
@@ -1187,15 +1279,15 @@ Generate exactly ${targetCount} questions now:`;
   }
 
   /**
-   * Read the structure of a past exam paper: sections, per-section question
-   * types and counts, topics, and the original question stems (so new tests
-   * can avoid repeating them). Throws if no provider returns usable JSON.
+   * Read the structure and question patterns of a past exam paper: sections,
+   * types, counts, topics, and each question as a reusable template. Throws if
+   * no provider returns usable JSON.
    */
   async extractExamPattern(content: string, subjectHint?: string): Promise<ExamPattern> {
     const MAX_INPUT = 80_000;
     const paper = content.length > MAX_INPUT ? content.slice(0, MAX_INPUT) : content;
 
-    const prompt = `Analyse this past exam paper and describe its structure so a NEW test can imitate the format without copying the questions.
+    const prompt = `Analyse this past exam paper and describe its structure and question patterns so a NEW test can imitate how the teacher asks questions — closely repeating their wording style, steps and traps with fresh numbers/details.
 
 ${subjectHint ? `File/subject: ${subjectHint}\n` : ""}PAST PAPER:
 ${paper}
@@ -1217,7 +1309,16 @@ Return valid JSON only (no markdown, no preamble) with exactly this shape:
   ],
   "difficultyMix": { "easy": 0.4, "medium": 0.4, "hard": 0.2 },
   "topics": [ { "name": "topic name", "weight": 1 } ],
-  "originalQuestions": ["the full text of each question, verbatim"],
+  "questionTemplates": [
+    {
+      "question": "the full question stem, verbatim",
+      "section": "Section A",
+      "topic": "which topic above it tests",
+      "questionType": "multiple-choice",
+      "marks": 1,
+      "vary": "what a teacher changes in a variant: numbers, names, units, places, etc."
+    }
+  ],
   "styleNotes": "phrasing style, notable constraints, formatting"
 }
 
@@ -1226,7 +1327,7 @@ Rules:
 - "questionType" must be "multiple-choice" or "true-false" (the app grades only these); treat short-answer or essay sections as "multiple-choice" and note it in styleNotes.
 - "topics": the subject topics the questions test, most important first.
 - "weight": how much of the paper each topic represents, from 0 to 1 (the weights should add up to about 1).
-- "originalQuestions": transcribe each top-level question stem exactly, up to 200.
+- "questionTemplates": one entry per top-level question, up to 200, transcribing the question stem exactly. Copy the full stem including given values so the template can be closely imitated. For "vary", say what usually changes between versions of this question (e.g. "change the mass and volume, keep the formula"), or "nothing — definition question" for pure recall.
 - "difficultyMix": fractions that sum to 1.
 - "totalQuestions": the total number of top-level questions in the paper.
 - "totalMarks": the sum of marks for all questions in the paper, even when the paper says to answer only some of them.
@@ -1294,18 +1395,62 @@ Rules:
     // papers merged later contribute equally
     const normalisedTopics = normaliseTopicWeights(topics);
 
+    const rawTemplates = Array.isArray(raw?.questionTemplates)
+      ? raw.questionTemplates
+      : Array.isArray(raw?.question_templates)
+      ? raw.question_templates
+      : [];
     const rawOriginals = Array.isArray(raw?.originalQuestions)
       ? raw.originalQuestions
       : Array.isArray(raw?.original_questions)
       ? raw.original_questions
       : [];
-    const originalQuestions: string[] = [];
-    for (const q of rawOriginals) {
-      if (typeof q !== "string") continue;
-      const clean = q.replace(/\s+/g, " ").trim().slice(0, 600);
-      if (clean.length >= 8) originalQuestions.push(clean);
-      if (originalQuestions.length >= 200) break;
+    const questionTemplates: ExamQuestionTemplate[] = [];
+    const seenQuestions = new Set<string>();
+    const addTemplate = (value: unknown) => {
+      const obj: Record<string, any> | null =
+        typeof value === "string"
+          ? { question: value }
+          : value && typeof value === "object"
+          ? (value as Record<string, any>)
+          : null;
+      if (!obj) return;
+      const clean = String(obj.question ?? obj.stem ?? obj.text ?? "").replace(/\s+/g, " ").trim().slice(0, 600);
+      if (clean.length < 8) return;
+      const key = clean.toLowerCase();
+      if (seenQuestions.has(key)) return;
+      seenQuestions.add(key);
+      const rawType = String(obj.questionType ?? obj.question_type ?? obj.type ?? "").toLowerCase();
+      const questionType: PatternQuestionType | undefined =
+        rawType.includes("true") || rawType === "tf" || rawType.includes("boolean")
+          ? "true-false"
+          : rawType.includes("multiple") || rawType === "mcq"
+          ? "multiple-choice"
+          : undefined;
+      const marksValue = obj.marks ?? obj.marksEach ?? obj.marks_each;
+      const marks = Number.isFinite(Number(marksValue)) ? Math.max(0, Number(marksValue)) : undefined;
+      const cleanField = (v: unknown, max: number) =>
+        typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) || undefined : undefined;
+      questionTemplates.push({
+        question: clean,
+        section: cleanField(obj.section ?? obj.sectionName ?? obj.section_name, 80),
+        topic: cleanField(obj.topic, 120),
+        questionType,
+        marks,
+        vary: cleanField(obj.vary ?? obj.changeHint ?? obj.change_hint ?? obj.change, 220),
+      });
+    };
+    for (const t of rawTemplates) {
+      addTemplate(t);
+      if (questionTemplates.length >= 200) break;
     }
+    if (questionTemplates.length === 0) {
+      for (const q of rawOriginals) {
+        addTemplate(q);
+        if (questionTemplates.length >= 200) break;
+      }
+    }
+    const originalQuestions = questionTemplates.map((t) => t.question);
 
     const dm = raw?.difficultyMix ?? raw?.difficulty_mix;
     const fraction = (v: any) =>
@@ -1328,6 +1473,7 @@ Rules:
       sections,
       difficultyMix,
       topics: normalisedTopics,
+      questionTemplates,
       originalQuestions,
       styleNotes: typeof styleNotesValue === "string" ? styleNotesValue.trim().slice(0, 1000) : undefined,
       generatedNotes: true,
@@ -1349,6 +1495,7 @@ Rules:
   async generateStudyNotes(options: {
     topic: string;
     paperExcerpts?: string[];
+    pattern?: ExamPattern | null;
     context?: string;
     subject?: string;
   }): Promise<string> {
@@ -1358,25 +1505,36 @@ Rules:
       .slice(0, 12)
       .map((e, i) => `${i + 1}. ${e}`)
       .join("\n");
+    const patternBrief = examPatternBrief(options.pattern, { maxTemplates: 12, maxChars: 2400 });
 
-    const prompt = `Write concise, accurate study notes for a student revising for an exam.
+    const prompt = `You are a patient tutor writing study notes for a regular student who finds textbooks and conventional classes hard to follow. Their goal is to understand the topic and pass the exam — not to become an expert. Explain clearly instead of piling on more content.
 
 Topic: ${options.topic}
 ${options.subject ? `Course/file: ${options.subject}` : ""}
 ${options.context ? `Student's notes about the course: ${options.context}` : ""}
 
 ${
-      excerpts
-        ? `The topic was inferred from these questions in a past paper (do not turn them into a question list):\n${excerpts}\n`
+      patternBrief
+        ? `HOW THIS COURSE'S EXAM ASKS QUESTIONS (use this to shape the "Exam focus" section, the worked examples and the wording students should recognise; do not add facts beyond accurate subject knowledge for this topic, and do not write a question list):\n${patternBrief}\n`
+        : excerpts
+        ? `The topic was inferred from these questions in a past paper. Use them only to judge what the exam expects; do not turn them into a question list:\n${excerpts}\n`
         : ""
     }
-Write clear Markdown, about 600–900 words:
-- A short overview of the topic.
-- The key concepts, definitions and formulas (use a table where it helps).
-- Worked examples or short illustrations where useful.
-- Common exam mistakes to avoid.
+Write warm, clear Markdown in plain everyday English (roughly 500–800 words; include only what helps the student pass):
+- "## The big idea" — explain the topic in 2–3 short sentences as if the student has never seen it before. Say what it is, why it matters, and what they will be able to do.
+- "## A simple analogy" — one concrete, everyday analogy that makes the main idea click. Say where the analogy fits and where it stops fitting, so it does not mislead.
+- "## What you must know" — the essential definitions, rules and formulas. Give the simple meaning first in one line, then the formal wording. Use a small table only when it makes comparisons clearer. Explain any technical word the first time it appears.
+- "## Worked example" — 1–2 short exam-style examples worked step by step, showing the thinking. Start with the simplest possible case, then a typical exam one.
+- "## Exam focus" — how this topic usually shows up in exams, matching this paper's question style when given (same command words, question patterns and traps), the words to look for in a question, and a simple approach or model answer.
+- "## Common mistakes to avoid" — 2–4 mistakes regular students make, each with a quick fix.
+- "## If you only remember 3 things" — three short takeaway sentences for last-minute revision.
 
-Use accurate general subject knowledge. Do not invent citations or references. Do not mention the past paper or these instructions. Do not write an exam question list.
+Style rules:
+- Short sentences, short paragraphs, and one idea at a time. Prefer concrete examples over abstract explanations.
+- Cut anything that is not needed for the exam. Do not add advanced subtopics, extra theory, or long lists just to look complete.
+- Use accurate general subject knowledge. Do not invent citations or references. Do not mention the past paper or these instructions. Do not write an exam question list.
+- If the student's notes about the course give their level or exam goal, follow them.
+- Use LaTeX between $ signs for formulas/equations and \\ce{} for chemical formulas.
 
 Return a JSON object only: {"notes": "<the complete Markdown notes string>"}. No preamble, no code fences.`;
 
