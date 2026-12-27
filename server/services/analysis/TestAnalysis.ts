@@ -13,6 +13,7 @@
 import { supabase } from '../../lib/supabase.js';
 import { aiService } from '../AIService.js';
 import { createLogger } from '../../lib/logger.js';
+import { difficultyOption } from '../../../shared/difficulty.js';
 
 const log = createLogger('analysis');
 
@@ -250,7 +251,7 @@ function buildPrompt(ctx: Context, facts: AnalysisFacts, questions: QuestionFact
     ? `the final exam of the course "${ctx.courseTitle}"`
     : `a test on the module "${ctx.moduleTitle ?? 'Module'}" of the course "${ctx.courseTitle}"`;
 
-  return `You are a study coach reviewing one student's answers on ${subject}${ctx.difficulty ? ` (${ctx.difficulty} difficulty)` : ''}.
+  return `You are a patient study coach reviewing one student's answers on ${subject}${ctx.difficulty ? ` (question level: ${difficultyOption(ctx.difficulty).label})` : ''}.
 ${ctx.learningGoal ? `The student describes themselves as: ${ctx.learningGoal}.\n` : ''}${ctx.learnerContext ? `What the student said about this course: "${clip(ctx.learnerContext, 300)}"\n` : ''}
 FACTS (computed exactly; do not contradict or recompute them)
 ${factLines.map((l) => `- ${l}`).join('\n')}
@@ -270,9 +271,9 @@ Write the analysis as JSON only, in this shape:
   "mistakes": [{
     "question": 3,
     "concept": "the idea being tested, max 6 words",
-    "whyWrong": "why the chosen answer is wrong, and what confusion it suggests. If left blank, say what to recall.",
-    "explanation": "the correct idea in plain words, 2-3 sentences, not copying the study material's wording",
-    "example": "one concrete, specific example that makes it stick"
+    "whyWrong": "why the chosen answer is wrong, and what confusion it suggests. If left blank, say what to recall. Use plain everyday words a regular student understands.",
+    "explanation": "the correct idea in plain words, 2-3 sentences, not copying the study material's wording. No exam-board jargon; explain any technical word simply.",
+    "example": "one concrete, everyday example or analogy that makes it stick (always include this)"
   }],
   "nextSteps": [{ "action": "a concrete step naming the topic or passage to revisit", "why": "which questions it fixes" }]
 }
@@ -285,7 +286,7 @@ Rules:
 - "strengths": 1-3 items; [] if nothing was answered right.
 - "nextSteps": 2-4 items. Banned: generic advice such as "review your notes", "practise more", "get enough sleep", "use flashcards" unless tied to a named topic and questions.
 - If every answer was right: "mistakes": [], and next steps that stretch the student (a harder difficulty, the next module, or the final exam).
-- Write to the student as "you". Direct and encouraging, never patronising.`;
+- Write to the student as "you". Direct and encouraging, never patronising. Keep the tone of a patient tutor for a regular student who finds conventional study hard: simple words, short sentences, everyday analogies.`;
 }
 
 // ─── Fallback (no AI) ─────────────────────────────────────────────────────────

@@ -12,8 +12,8 @@ import { TestTakingOverlay, type SubmitDetails } from '@/components/test/TestTak
 interface Question {
   id: string;
   question: string;
-  type: string;
-  options?: string[];
+  type: 'mcq' | 'true-false';
+  options: string[];
   correctAnswer: string;
   explanation: string;
 }
@@ -64,7 +64,19 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
 
       if (response.test && response.questions) {
         setTest(response.test);
-        setQuestions(response.questions);
+        const normalized: Question[] = (response.questions as Array<Record<string, any>>).map((q, index) => {
+          const type = q.type === 'true-false' || q.type === 'true_false' ? 'true-false' : 'mcq';
+          const options = Array.isArray(q.options) ? q.options.map(String) : [];
+          return {
+            id: String(q.id ?? index + 1),
+            question: String(q.question ?? ''),
+            type,
+            options: type === 'true-false' && options.length === 0 ? ['True', 'False'] : options,
+            correctAnswer: typeof q.correctAnswer === 'string' ? q.correctAnswer : '',
+            explanation: typeof q.explanation === 'string' ? q.explanation : '',
+          };
+        });
+        setQuestions(normalized);
         setShowTestTaking(true);
       }
     } catch (err) {
@@ -169,7 +181,7 @@ export default function ModuleTest({ isExam }: ModuleTestProps) {
       <TestTakingOverlay
         testTitle={test?.title || 'Module Test'}
         questions={questions}
-        timeLimit={undefined}
+        timeLimit={null}
         onSubmit={handleTestSubmit}
         onBack={handleBackFromTest}
       />

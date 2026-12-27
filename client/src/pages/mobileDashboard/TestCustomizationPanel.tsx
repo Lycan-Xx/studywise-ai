@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus, X } from 'lucide-react';
 import { TestConfig } from '@/types';
+import { DIFFICULTY_OPTIONS, difficultyOption } from '@shared/difficulty';
 
 // Types
 export type QuestionTypeId = 'mcq' | 'true-false';
@@ -23,12 +24,6 @@ export type Props = {
 const questionTypes = [
   { id: 'mcq' as QuestionTypeId, initials: 'MCQ', title: 'Multiple Choice', description: 'Choose from multiple options' },
   { id: 'true-false' as QuestionTypeId, initials: 'T/F', title: 'True or False', description: 'Answer true or false only' }
-];
-
-const difficultyLevels = [
-  { id: 'easy' as DifficultyId, title: 'Easy', description: 'Basic concepts and recall' },
-  { id: 'medium' as DifficultyId, title: 'Medium', description: 'Understanding and application' },
-  { id: 'hard' as DifficultyId, title: 'Hard', description: 'Analysis and critical thinking' }
 ];
 
 const questionCounts = [5, 10, 15, 20, 25, 30];
@@ -96,7 +91,7 @@ export default function TestCustomizationPanel(props: Props) {
           Customize Your Test
         </div>
         <div className={`ml-auto text-gray-500 ${compact ? 'text-xs' : 'text-sm'}`}>
-          {config.numberOfQuestions} questions • {config.difficulty}
+          {config.numberOfQuestions} questions • {difficultyOption(config.difficulty).label}
         </div>
       </div>
 
@@ -191,19 +186,19 @@ export default function TestCustomizationPanel(props: Props) {
       {/* Difficulty */}
       <div>
         <label className={`block font-medium text-studywise-gray-700 mb-3 ${compact ? 'text-xs' : 'text-sm'}`}>
-          Difficulty Level
+          Question level
         </label>
         <div className={`grid gap-3 ${compact ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'}`}>
-          {difficultyLevels.map((level) => (
-            <ToggleButton 
-              key={level.id} 
-              active={config.difficulty === level.id} 
-              onClick={() => onChange({ difficulty: level.id })} 
-              ariaLabel={`Select difficulty ${level.title}`}
+          {DIFFICULTY_OPTIONS.map((level) => (
+            <ToggleButton
+              key={level.value}
+              active={config.difficulty === level.value}
+              onClick={() => onChange({ difficulty: level.value })}
+              ariaLabel={`Select question level: ${level.label}`}
               compact={compact}
             >
-              <div className={`font-bold mb-1 ${compact ? 'text-base' : 'text-lg'}`}>
-                {level.title}
+              <div className={`font-semibold mb-1 ${compact ? 'text-sm' : 'text-base'}`}>
+                {level.label}
               </div>
               <div className={`text-gray-500 ${compact ? 'text-xs' : 'text-xs'}`}>
                 {level.description}

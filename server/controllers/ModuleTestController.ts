@@ -68,7 +68,6 @@ export class ModuleTestController {
         // For a module quiz the pattern shapes style and types, not the whole-exam structure
         pattern,
         patternMode: 'style',
-        avoidQuestions: pattern?.originalQuestions ?? [],
       });
 
       // Create test record

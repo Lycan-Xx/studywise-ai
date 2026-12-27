@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ApiService } from '../../services/apiService';
 import { ComplexStructures } from './ComplexStructures';
@@ -47,9 +47,11 @@ export function ModuleContent({
   const isFirst = moduleIndex === 0;
   const isLast = moduleIndex === totalModules - 1;
   const tested = !!score && score.attempts > 0;
-  const [study, setStudy] = useState<{ id: string; on: boolean; text?: string; busy?: boolean; error?: string }>({ id: module.id, on: false });
-  // State belongs to one module; another module starts on the original
-  const view = study.id === module.id ? study : { id: module.id, on: false };
+  // The simpler explanation is the default reading view. Each module starts
+  // there; if it has never been simplified, it is written on first open.
+  const [study, setStudy] = useState<{ id: string; on: boolean; text?: string; busy?: boolean; error?: string }>({ id: module.id, on: true });
+  // State belongs to one module; another module starts on the simplified view
+  const view = study.id === module.id ? study : { id: module.id, on: true };
   const studyText = view.text ?? module.study_content;
   const openStudy = async () => {
     const id = module.id;
@@ -61,9 +63,17 @@ export function ModuleContent({
     try {
       finish({ text: await ApiService.getStudyView((module as any).course_id, id) });
     } catch (err) {
-      finish({ error: err instanceof Error ? err.message : 'Could not build the study view.' });
+      finish({ error: err instanceof Error ? err.message : 'Could not simplify this module.' });
     }
   };
+  const autoRequested = useRef<string | null>(null);
+  useEffect(() => {
+    if (module.study_content || autoRequested.current === module.id) return;
+    autoRequested.current = module.id;
+    void openStudy();
+    // Only when the open module changes; openStudy uses the current module
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [module.id, module.study_content]);
   // Formatted Markdown when ready; a tidied version of the raw text until then
   const original = withoutLeadingTitle(module.formatted_content || module.display_content || module.content || '', module.title);
   const text = view.on && studyText ? studyText : original;
@@ -104,18 +114,22 @@ export function ModuleContent({
         </aside>
       )}
 
-      <div className="mb-6 flex gap-2" role="group" aria-label="Reading view">
+      <div className="mb-6 flex flex-wrap gap-2" role="group" aria-label="Reading view">
         <Button size="sm" variant={view.on ? 'outline' : 'default'} aria-pressed={!view.on} onClick={() => setStudy({ ...view, on: false })}>
-          Original
+          Original notes
         </Button>
-        <Button size="sm" variant={view.on ? 'default' : 'outline'} aria-pressed={view.on} disabled={view.busy} onClick={openStudy}>
+        <Button size="sm" variant={view.on ? 'default' : 'outline'} aria-pressed={view.on} disabled={view.busy || (!studyText && !view.error)} onClick={openStudy}>
           {view.busy && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-          Study view
+          Simplified explanation
         </Button>
       </div>
       {view.on && (
         <p className="mb-4 text-xs text-studywise-gray-500" aria-live="polite">
-          {view.error ?? (view.busy ? 'Building the study view. You can keep reading below.' : 'AI-restructured. Check anything important against the original.')}
+          {view.error
+            ? `Couldn't simplify this module: ${view.error} Showing the original notes instead.`
+            : view.busy || !studyText
+            ? 'Writing a simpler explanation with everyday examples. You can read the original notes below in the meantime.'
+            : 'Simplified explanation. Check anything important against the original notes.'}
         </p>
       )}
 

@@ -334,7 +334,7 @@ export const useLibraryStore = create<LibraryStore>()(
             questions: testData.questions || [],
             notes: testData.notes || '',
             subject: testData.subject || testData.config?.topics || 'General',
-            difficulty: testData.config?.difficulty || 'medium'
+            difficulty: testData.config?.difficulty || 'easy'
           };
 
           console.log('📤 Library Store: Sending request payload:', requestPayload);

@@ -87,7 +87,7 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
         await updateCourse(course.id, { user_context: context.trim() || null });
         toast({
           title: 'Instructions saved',
-          description: 'Your next test follows them. Rebuild the course to apply them to module titles and key points too.',
+          description: 'Your next test and simplified explanations follow them. Rebuild the course to apply them to module titles and key points too.',
         });
       }
     } catch (err) {
@@ -150,7 +150,7 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
 
             <Section
               title="Instructions"
-              description="Tell the app about this course: the exam format, what your lecturer stresses, your level. Tests and explanations follow these notes."
+              description="Tell the app about this course: your level, the exam format, what your lecturer stresses. Tests, answer explanations and the simplified explanation follow these notes."
             >
               <Label htmlFor="course-instructions" className="sr-only">
                 Instructions
@@ -161,7 +161,7 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
                 maxLength={CONTEXT_MAX}
                 rows={5}
                 onChange={(e) => setContext(e.target.value)}
-                placeholder="e.g. The exam has 40 multiple-choice questions and 3 essays. The lecturer focuses on calculations and definitions."
+                placeholder="e.g. I'm a beginner and find the textbook hard to follow — explain with simple everyday examples. The exam has 40 multiple-choice questions and 3 essays; the lecturer focuses on definitions and calculations."
               />
               <div className="mt-2 flex items-center justify-between gap-3">
                 <span className="text-xs text-studywise-gray-400">
@@ -207,7 +207,7 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
 
             <Section
               title="Rebuild"
-              description="Rebuilds the modules from your sources with your current instructions: new titles and key points, in the module length you choose. All your text is kept."
+              description="Rebuilds the modules from your sources with your current instructions: new titles and key points, in the module length you choose, and simplified explanations are written fresh as you open them. All your text is kept."
             >
               <p className="mb-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
@@ -218,7 +218,7 @@ export function CourseSettingsSheet({ course, open, onOpenChange, onRebuilt }: C
               {settings.data?.instructions_changed && !contextDirty && (
                 <p className="mb-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
-                  Your instructions changed since this course was built. Rebuild to apply them to the modules.
+                  Your instructions changed since this course was built. New tests and simplified explanations already follow them — rebuild to apply them to module titles and key points too.
                 </p>
               )}
 

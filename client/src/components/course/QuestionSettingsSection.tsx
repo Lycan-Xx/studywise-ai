@@ -8,16 +8,12 @@ import { useToast } from '@/hooks/use-toast';
 import { queryKeys } from '@/lib/queries';
 import type { CourseSettings } from '@/lib/queries';
 import { useCourseStore } from '../../stores/useCourseStore';
+import { DIFFICULTY_OPTIONS, type QuestionDifficulty } from '@shared/difficulty';
 
 const TYPES = [
   { value: 'mcq', label: 'Multiple choice' },
   { value: 'true_false', label: 'True / false' },
   { value: 'mixed', label: 'Mixed' },
-] as const;
-const LEVELS = [
-  { value: 'easy', label: 'Easy' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'hard', label: 'Hard' },
 ] as const;
 
 /** How this course's tests and exams are generated */
@@ -73,7 +69,30 @@ export function QuestionSettingsSection({ courseId, settings }: { courseId: stri
   return (
     <div className="space-y-4">
       {choices('Question type', TYPES, type, setType)}
-      {choices('Difficulty', LEVELS, difficulty, setDifficulty)}
+      <div>
+        <p className="mb-1.5 text-xs font-medium text-studywise-gray-700">Question level</p>
+        <div className="grid gap-2" role="group" aria-label="Question level">
+          {DIFFICULTY_OPTIONS.map((o) => {
+            const active = difficulty === o.value;
+            return (
+              <button
+                key={o.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setDifficulty(o.value as QuestionDifficulty)}
+                className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  active
+                    ? 'border-primary bg-primary/5 ring-1 ring-primary'
+                    : 'border-studywise-gray-200 bg-white hover:border-studywise-gray-300 hover:bg-studywise-gray-50'
+                }`}
+              >
+                <span className="block text-sm font-medium text-studywise-gray-900">{o.label}</span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-studywise-gray-500">{o.description}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
           <Label htmlFor="per-module" className="text-xs">Per module test (1–30)</Label>

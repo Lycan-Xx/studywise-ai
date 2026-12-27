@@ -36,7 +36,7 @@ export async function questionSettings(courseId: string, userId: string) {
   return {
     type,
     types: type === 'mcq' ? ['multiple-choice'] : type === 'true_false' ? ['true-false'] : ['multiple-choice', 'true-false'],
-    difficulty: (course?.difficulty ?? profile?.default_difficulty ?? 'medium') as 'easy' | 'medium' | 'hard',
+    difficulty: (course?.difficulty ?? profile?.default_difficulty ?? 'easy') as 'easy' | 'medium' | 'hard',
     perModule: Number(course?.questions_per_module ?? profile?.default_questions_per_module ?? 10),
     /** null = not chosen: a past paper's total, else DEFAULT_EXAM_QUESTIONS */
     examCount: course?.exam_question_count ?? null,

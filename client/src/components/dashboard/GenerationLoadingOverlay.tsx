@@ -250,11 +250,30 @@ export function GenerationLoadingOverlay({ open, run, onCancel, onRetry, onDismi
     if (token && event.progressId === token) applyProgress(token, event.progress);
   });
 
+  const rebuilding = run?.kind === 'rebuild';
   const steps = useMemo(
     () => (run ? (run.kind === 'rebuild' ? buildRebuildSteps(run) : buildSteps(run)) : []),
     [run]
   );
-  const active = steps.find((step) => step.state === 'active');
+  // Only work that has started or finished is shown: done steps stay in the
+  // list as it grows live, pending steps wait until their turn comes.
+  const visibleSteps = useMemo(() => steps.filter((step) => step.state !== 'pending'), [steps]);
+  const waiting = running && !visibleSteps.some((step) => step.state === 'active' || step.state === 'failed');
+  const displaySteps = useMemo<OverlayStep[]>(
+    () =>
+      waiting
+        ? [
+            ...visibleSteps,
+            {
+              key: 'working',
+              label: rebuilding ? 'Working on your rebuilt course…' : 'Working on your course…',
+              state: 'active',
+            },
+          ]
+        : visibleSteps,
+    [visibleSteps, waiting, rebuilding]
+  );
+  const active = displaySteps.find((step) => step.state === 'active');
   const activeKey = active?.key ?? '';
   const error = run?.status === 'failed' ? run.error ?? 'Something went wrong.' : null;
 
@@ -265,15 +284,14 @@ export function GenerationLoadingOverlay({ open, run, onCancel, onRetry, onDismi
   // Announce only step changes (not every page tick) to screen readers
   useEffect(() => {
     if (error) {
-      setAnnouncement(`${run?.kind === 'rebuild' ? 'Could not rebuild' : 'Could not create'} the course. ${error}`);
+      setAnnouncement(`${rebuilding ? 'Could not rebuild' : 'Could not create'} the course. ${error}`);
     } else if (active) {
       setAnnouncement(active.detail ? `${active.label}: ${active.detail}` : active.label);
     }
-  }, [activeKey, error, run?.kind]);
+  }, [activeKey, error, rebuilding]);
 
   if (!open || !run) return null;
 
-  const rebuilding = run.kind === 'rebuild';
   const current = run.files[run.current];
   const subtitle = rebuilding
     ? run.files.length > 0
@@ -302,9 +320,9 @@ export function GenerationLoadingOverlay({ open, run, onCancel, onRetry, onDismi
       <DialogContent
         hideClose
         aria-describedby={undefined}
-        className="w-[calc(100%-2rem)] max-w-sm gap-0 rounded-xl border-0 bg-white p-6 shadow-xl sm:rounded-xl"
+        className="flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-sm flex-col gap-0 overflow-hidden rounded-xl border-0 bg-white p-5 shadow-xl sm:rounded-xl sm:p-6"
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-shrink-0 items-start justify-between gap-3">
           <div className="min-w-0">
             <DialogTitle className="text-lg font-semibold text-studywise-gray-900">
               {error
@@ -330,8 +348,8 @@ export function GenerationLoadingOverlay({ open, run, onCancel, onRetry, onDismi
           </span>
         </div>
 
-        <ol className="mt-5 max-h-72 space-y-3 overflow-y-auto pr-1">
-          {steps.map((step) => (
+        <ol className="mt-5 min-h-0 min-w-0 shrink space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain pr-1">
+          {displaySteps.map((step) => (
             <li key={step.key} ref={step.state === 'active' ? activeRef : undefined} className="flex gap-3">
               <span
                 className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border ${
@@ -365,25 +383,25 @@ export function GenerationLoadingOverlay({ open, run, onCancel, onRetry, onDismi
                   {step.label}
                 </p>
                 {step.detail && (
-                  <p className={`mt-0.5 text-xs ${step.state === 'failed' ? 'text-red-700' : 'text-studywise-gray-500'}`}>
+                  <p className={`mt-0.5 break-words text-xs ${step.state === 'failed' ? 'text-red-700' : 'text-studywise-gray-500'}`}>
                     {step.detail}
                   </p>
                 )}
                 {step.ocr && <OcrBar progress={step.ocr} />}
-                {step.error && !error && <p className="mt-0.5 text-xs text-red-700">{step.error}</p>}
+                {step.error && !error && <p className="mt-0.5 break-words text-xs text-red-700">{step.error}</p>}
               </div>
             </li>
           ))}
         </ol>
 
         {error ? (
-          <div className="mt-5">
+          <div className="mt-5 flex-shrink-0">
             <div
               className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800"
               role="alert"
             >
               <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
-              <span>{error}</span>
+              <span className="min-w-0 break-words">{error}</span>
             </div>
             <div className="mt-4 flex gap-2">
               {onRetry && (
@@ -398,18 +416,18 @@ export function GenerationLoadingOverlay({ open, run, onCancel, onRetry, onDismi
             </div>
           </div>
         ) : (
-          <>
+          <div className="mt-5 flex-shrink-0">
             {cancellable && (
-              <Button variant="outline" onClick={onCancel} className="mt-5 w-full">
+              <Button variant="outline" onClick={onCancel} className="w-full">
                 Cancel
               </Button>
             )}
-            <p className="mt-5 text-xs text-studywise-gray-500">{hint}</p>
+            <p className={`${cancellable ? 'mt-3' : ''} text-xs text-studywise-gray-500`}>{hint}</p>
             <p className="mt-2 flex items-start gap-1.5 text-xs text-studywise-gray-400">
               <Sparkles className="mt-px h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
               <span>After your course opens, its modules are made easier to read in the background.</span>
             </p>
-          </>
+          </div>
         )}
 
         <p className="sr-only" role="status" aria-live="polite">

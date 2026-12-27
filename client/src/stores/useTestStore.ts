@@ -197,7 +197,7 @@ export const useTestStore = create<TestStore>()(
 
             const aiResponse = await aiService.generateQuestions({
               content: notes,
-              difficulty: config.difficulty || 'medium', // Default to medium if not set
+              difficulty: config.difficulty || 'easy', // Default to the friendly basics level if not set
               questionCount: config.numberOfQuestions,
               questionTypes: [config.questionType],
               subject: config.title, // Use title as subject for AI generation
